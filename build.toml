@@ -1,0 +1,12 @@
+[general]
+name = "maxsim-metal"
+version = 0
+edition = 6
+license = "Apache-2.0"
+backends = ["metal"]
+
+[general.hub]
+repo-id = "m4zar/maxsim-metal"
+
+# Python-only variant (torch-metal): the shader is compiled at runtime with torch.mps.compile_shader.
+[torch-noarch]

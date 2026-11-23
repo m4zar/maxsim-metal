@@ -1,0 +1,11 @@
+build/
+result
+result-*
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+setup.py
+setup.cfg
+pyproject.toml
+_cmake_build/
