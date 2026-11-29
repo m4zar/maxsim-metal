@@ -96,7 +96,7 @@ documents = model.encode_document(["Paris is the capital of France.", "Berlin is
 scores = model.similarity(queries, documents)
 ```
 
-`trust_remote_code=True` is required because `m4zar` is not a trusted publisher, and `version` because Sentence Transformers asks for version 1 by default. On CUDA this mapping replaces the default MaxSim kernel, so use it on a Mac.
+`trust_remote_code=True` is required because `m4zar` is not a trusted publisher, and `version` because Sentence Transformers asks for version 1 by default. On CUDA this mapping disables the default MaxSim kernel, so use it only on a Mac.
 
 ## Scoring interface
 
