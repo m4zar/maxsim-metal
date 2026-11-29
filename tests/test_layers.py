@@ -174,6 +174,7 @@ def test_reference_contract(kernel, pairwise):
     operation = kernel.layers.MaxSimPairwise() if pairwise else kernel.layers.MaxSim()
     expected = reference(a, b, am, bm, pairwise)
     torch.testing.assert_close(operation(a, b, am, bm), expected)
+    torch.testing.assert_close(operation(a, b, None, None), reference(a, b, None, None, pairwise))
     compiled = torch.compile(operation, backend="eager", fullgraph=True)
     torch.testing.assert_close(compiled(a, b, am, bm), expected)
     empty = operation(a, b[:, :0], am, bm[:, :0])
