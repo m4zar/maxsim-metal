@@ -21,7 +21,7 @@ The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK)](https://g
 
 The `MaxSim` and `MaxSimPairwise` interfaces and PyTorch reference behavior follow the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels) package used by Sentence Transformers on CUDA, which builds on LIK.
 
-The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code. I've also proposed a Metal 4 path upstream in [hcompai/late-interaction-kernels#116](https://github.com/hcompai/late-interaction-kernels/pull/116).
+The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code. A Metal 4 path is also proposed upstream in [hcompai/late-interaction-kernels#116](https://github.com/hcompai/late-interaction-kernels/pull/116).
 
 This package uses the Apache 2.0 license, as do LIK and the Sentence Transformers package.
 
@@ -39,8 +39,6 @@ One simdgroup scores each query and document pair with Metal 4 tensor ops, on Ap
 
 - An Apple Silicon Mac, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend.
 - No Xcode or Metal toolchain is needed. The shader compiles at runtime with `torch.mps.compile_shader`.
-
-The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision and fallbacks](#precision-and-fallbacks).
 
 Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15 and 2.11, and on an M2 (macOS 26.6.1) with PyTorch 2.15. PyTorch 2.10 and 2.6 use the PyTorch scoring path.
 
@@ -117,7 +115,7 @@ Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses 
 
 `float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
 
-Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
+Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
 
 ## Support
 

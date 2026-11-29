@@ -4,6 +4,8 @@ version = 0
 edition = 6
 license = "Apache-2.0"
 backends = ["metal"]
+upstream = "https://github.com/hcompai/late-interaction-kernels"
+source = "https://huggingface.co/kernels/m4zar/maxsim-metal"
 
 [general.hub]
 repo-id = "m4zar/maxsim-metal"
