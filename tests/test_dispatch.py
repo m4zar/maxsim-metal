@@ -78,16 +78,19 @@ def test_other_devices_use_the_reference(adapter, monkeypatch, device, layer):
 
 
 @pytest.mark.parametrize(
-    "has_metal, compiling, deterministic, warn_only, b_grad, path",
+    "has_metal, compiling, deterministic, warn_only, b_grad, grad_enabled, path",
     [
-        (False, False, False, False, True, "reference"),
-        (True, True, False, False, True, "reference"),
-        (True, False, True, False, True, "reference"),
-        (True, False, True, False, False, "fused"),
-        (True, False, True, True, True, "fused"),
+        (False, False, False, False, True, True, "reference"),
+        (True, True, False, False, True, True, "reference"),
+        (True, False, True, False, True, True, "reference"),
+        (True, False, True, False, False, True, "fused"),
+        (True, False, True, False, True, False, "fused"),
+        (True, False, True, True, True, True, "fused"),
     ],
 )
-def test_dispatch_metal_fallbacks(adapter, monkeypatch, has_metal, compiling, deterministic, warn_only, b_grad, path):
+def test_dispatch_metal_fallbacks(
+    adapter, monkeypatch, has_metal, compiling, deterministic, warn_only, b_grad, grad_enabled, path
+):
     gate = Mock(return_value=has_metal)
     monkeypatch.setattr(adapter, "_has_metal", gate)
     monkeypatch.setattr(torch.compiler, "is_compiling", lambda: compiling)
@@ -96,8 +99,34 @@ def test_dispatch_metal_fallbacks(adapter, monkeypatch, has_metal, compiling, de
     monkeypatch.setattr(adapter, "_reference", lambda *args: "reference")
     monkeypatch.setitem(sys.modules, "maxsim_dispatch_probe._metal", SimpleNamespace(maxsim=lambda *args: "fused"))
     a, b = torch.randn(2, 3, 16, requires_grad=True), torch.randn(2, 5, 16, requires_grad=b_grad)
-    assert adapter.MaxSim()(MpsInput(a, "mps"), MpsInput(b, "mps"), None, None) == path
+    with torch.set_grad_enabled(grad_enabled):
+        assert adapter.MaxSim()(MpsInput(a, "mps"), MpsInput(b, "mps"), None, None) == path
     assert not (compiling and gate.called), "torch.compile cannot trace the Metal gate"
+
+
+@pytest.mark.parametrize("case", ["fused", "float64", "mixed dtypes", "no queries", "no documents", "float query mask"])
+def test_dispatch_input_fallbacks(adapter, monkeypatch, case):
+    monkeypatch.setattr(adapter, "_has_metal", lambda: True)
+    monkeypatch.setattr(adapter, "_reference", lambda *args: "reference")
+    monkeypatch.setitem(sys.modules, "maxsim_dispatch_probe._metal", SimpleNamespace(maxsim=lambda *args: "fused"))
+    a, b, a_mask = torch.randn(2, 3, 16), torch.randn(2, 5, 16), None
+    if case == "float64":
+        a, b = a.double(), b.double()
+    elif case == "mixed dtypes":
+        b = b.half()
+    elif case == "no queries":
+        a = a[:0]
+    elif case == "no documents":
+        b = b[:0]
+    elif case == "float query mask":
+        a_mask = torch.ones(2, 3)
+    assert adapter.MaxSim()(MpsInput(a), MpsInput(b), a_mask, None) == ("fused" if case == "fused" else "reference")
+
+
+@pytest.mark.parametrize("layer", ["MaxSim", "MaxSimPairwise"])
+def test_layers_declare_backward_and_no_compile(adapter, layer):
+    assert getattr(adapter, layer).has_backward is True
+    assert getattr(adapter, layer).can_torch_compile is False
 
 
 @pytest.mark.parametrize(
