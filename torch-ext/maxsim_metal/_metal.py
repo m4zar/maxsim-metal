@@ -60,6 +60,7 @@ METAL_FUNC vec<half, 8> load8(constant short2* off, device const half* src, uint
   return v;
 }
 
+// Tests the bits, so it does not depend on what the compiler assumes about NaN under fast math.
 inline bool is_nan(float v) { return (as_type<uint>(v) & 0x7fffffffu) > 0x7f800000u; }
 
 // NaN beats every number; otherwise the larger value wins and ties go to the smaller doc token index.
@@ -187,7 +188,6 @@ _CHUNK_ELEMENTS = 1 << 25
 class _MaxSim(torch.autograd.Function):
     @staticmethod
     def forward(ctx, a, b, a_mask, b_mask, pairwise):
-        ctx.dtype = a.dtype
         a, b = a.half().contiguous(), b.half().contiguous()
         (Q, Lq, D), (N, Ld, _) = a.shape, b.shape
         with_idx = any(ctx.needs_input_grad[:2])
@@ -206,19 +206,19 @@ class _MaxSim(torch.autograd.Function):
     def backward(ctx, grad):
         a, b, a_mask, idx = ctx.saved_tensors
         Q, Lq, D = a.shape
-        weight = grad.float().reshape(Q, -1, 1) * (1 if a_mask is None else a_mask[:, None])
+        weight = grad.reshape(Q, -1, 1) * (1 if a_mask is None else a_mask[:, None])
         rows, b_rows = idx.view(Q, -1, Lq), b.view(-1, D)
         grad_a = torch.zeros_like(a, dtype=torch.float32) if ctx.needs_input_grad[0] else None
         grad_b = torch.zeros_like(b, dtype=torch.float32) if ctx.needs_input_grad[1] else None
         step = max(1, _CHUNK_ELEMENTS // (Q * Lq * D))
         for start in range(0, rows.shape[1], step):
-            chunk, w = rows[:, start : start + step].long(), weight[:, start : start + step]
+            chunk, w = rows[:, start : start + step], weight[:, start : start + step]
             if grad_a is not None:
                 picked = b_rows.index_select(0, chunk.reshape(-1)).view(*chunk.shape, D)
                 grad_a += torch.einsum("qms,qmsd->qsd", w, picked.float())
             if grad_b is not None:
                 grad_b.view(-1, D).index_add_(0, chunk.reshape(-1), (w[..., None] * a[:, None].float()).reshape(-1, D))
-        return *(None if g is None else g.to(ctx.dtype) for g in (grad_a, grad_b)), None, None, None
+        return grad_a, grad_b, None, None, None
 
 
 def maxsim(a, b, q_mask, d_mask, pairwise):
