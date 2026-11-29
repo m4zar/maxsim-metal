@@ -11,7 +11,7 @@ tags:
 
 # MaxSim Metal
 
-On Apple Silicon, `use_kernels=True` in Sentence Transformers currently falls back to plain PyTorch on `mps`. This package provides a fused Metal MaxSim kernel for that path, with inference and training support.
+On Apple Silicon, `use_kernels=True` in Sentence Transformers scores with plain PyTorch on `mps`. This package provides a fused Metal MaxSim kernel that you can enable there through `kernel_config`, with inference and training support.
 
 It scores token embeddings from late interaction models such as [ColBERT](https://arxiv.org/abs/2004.12832), is packaged for [Hugging Face Kernels](https://huggingface.co/docs/kernels), and is intended for use with [Sentence Transformers](https://sbert.net).
 
@@ -40,7 +40,7 @@ One simdgroup scores each query and document pair with Metal 4 tensor ops, on Ap
 - An Apple Silicon Mac, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend.
 - No Xcode or Metal toolchain is needed. The shader compiles at runtime with `torch.mps.compile_shader`.
 
-The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision and fallbacks](#precision-and-fallbacks).
+The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision, gradients and fallbacks](#precision-gradients-and-fallbacks).
 
 Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15 and 2.11, and on an M2 (macOS 26.6.1) with PyTorch 2.15. PyTorch 2.10 and 2.6 use the PyTorch scoring path.
 
@@ -75,16 +75,28 @@ scores.sum().backward()
 
 ## Sentence Transformers
 
-With a Sentence Transformers version that selects this kernel on `mps`, set `use_kernels=True` when loading a `MultiVectorEncoder`:
+Sentence Transformers does not select this kernel by default. Opt in with a `kernel_config` that maps `STMaxSim` (all-pairs scoring) and `STMaxSimPairwise` (aligned pairs) to this repository. `trust_remote_code=True` is required because the repository is not from a trusted kernel publisher.
 
 ```python
 from sentence_transformers import MultiVectorEncoder
+from transformers import KernelConfig
 
-model = MultiVectorEncoder("lightonai/LateOn", device="mps", use_kernels=True)
+model = MultiVectorEncoder(
+    "lightonai/mLateOn",
+    device="mps",
+    kernel_config=KernelConfig(
+        {
+            "STMaxSim": {"mps": ("m4zar/maxsim-metal:MaxSim", {"version": 0, "trust_remote_code": True})},
+            "STMaxSimPairwise": {"mps": ("m4zar/maxsim-metal:MaxSimPairwise", {"version": 0, "trust_remote_code": True})},
+        },
+    ),
+)
 queries = model.encode_query(["What is the capital of France?"])
 documents = model.encode_document(["Paris is the capital of France.", "Berlin is the capital of Germany."])
 scores = model.similarity(queries, documents)
 ```
+
+The mapping also applies to training losses that use the model's similarity function. Pin `revision` instead of `version` to freeze the code that runs on your Mac.
 
 ## Scoring interface
 
@@ -99,13 +111,15 @@ scores = model.similarity(queries, documents)
 - The layers use dot products and do not normalize embeddings internally.
 - Scores are returned in `torch.float32`.
 
-## Precision and fallbacks
+## Precision, gradients and fallbacks
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype.
+`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. Where two document tokens are nearly tied, the kernel can pick a different one than PyTorch, which rounds each similarity to the input dtype first. The scores stay close, but a training gradient may flow to the other token.
 
-Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass under `torch.use_deterministic_algorithms(True)`. Double backward (`create_graph=True`) is not supported.
+The fused path is skipped for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass under `torch.use_deterministic_algorithms(True)`. Double backward (`create_graph=True`) is not supported.
+
+When the fused path is skipped, the layers run the scoring function of the layer they replace. Inside Sentence Transformers that is its own `MaxSim` implementation, so the result is the same as without the kernel. Used on their own, as in the quickstart, they run a PyTorch reference with the same semantics.
 
 ## Support
 

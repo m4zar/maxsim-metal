@@ -38,7 +38,7 @@ def _reference(a, b, a_mask, b_mask, pairwise):
     return scores
 
 
-def _score(a, b, a_mask, b_mask, pairwise):
+def _score(layer, a, b, a_mask, b_mask, pairwise):
     if (
         torch.compiler.is_compiling()
         or a.device.type != "mps"
@@ -55,7 +55,9 @@ def _score(a, b, a_mask, b_mask, pairwise):
             and not torch.is_deterministic_algorithms_warn_only_enabled()
         )
     ):
-        return _reference(a, b, a_mask, b_mask, pairwise)
+        if isinstance(layer, (MaxSim, MaxSimPairwise)):
+            return _reference(a, b, a_mask, b_mask, pairwise)
+        return type(layer).forward(layer, a, b, a_mask, b_mask)
 
     from ._metal import maxsim
 
@@ -70,7 +72,7 @@ class MaxSim(nn.Module):
     can_torch_compile = False
 
     def forward(self, a, b, a_mask, b_mask):
-        return _score(a, b, a_mask, b_mask, False)
+        return _score(self, a, b, a_mask, b_mask, False)
 
 
 class MaxSimPairwise(nn.Module):
@@ -78,7 +80,7 @@ class MaxSimPairwise(nn.Module):
     can_torch_compile = False
 
     def forward(self, a, b, a_mask, b_mask):
-        return _score(a, b, a_mask, b_mask, True)
+        return _score(self, a, b, a_mask, b_mask, True)
 
 
 __all__ = ["MaxSim", "MaxSimPairwise"]
