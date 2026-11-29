@@ -11,7 +11,7 @@ tags:
 
 # MaxSim Metal
 
-On Apple Silicon, `use_kernels=True` in Sentence Transformers scores with plain PyTorch on `mps`. This package provides a fused Metal MaxSim kernel that you can enable there through `kernel_config`, with inference and training support.
+On Apple Silicon, `use_kernels=True` in Sentence Transformers currently falls back to plain PyTorch on `mps`. This package provides a fused Metal MaxSim kernel for that path, with inference and training support.
 
 It scores token embeddings from late interaction models such as [ColBERT](https://arxiv.org/abs/2004.12832), is packaged for [Hugging Face Kernels](https://huggingface.co/docs/kernels), and is intended for use with [Sentence Transformers](https://sbert.net).
 
@@ -40,7 +40,7 @@ One simdgroup scores each query and document pair with Metal 4 tensor ops, on Ap
 - An Apple Silicon Mac, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend.
 - No Xcode or Metal toolchain is needed. The shader compiles at runtime with `torch.mps.compile_shader`.
 
-The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision, gradients and fallbacks](#precision-gradients-and-fallbacks).
+The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision and fallbacks](#precision-and-fallbacks).
 
 Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15 and 2.11, and on an M2 (macOS 26.6.1) with PyTorch 2.15. PyTorch 2.10 and 2.6 use the PyTorch scoring path.
 
@@ -75,7 +75,7 @@ scores.sum().backward()
 
 ## Sentence Transformers
 
-Sentence Transformers does not select this kernel by default. Opt in with a `kernel_config` that maps `STMaxSim` (all-pairs scoring) and `STMaxSimPairwise` (aligned pairs) to this repository. `trust_remote_code=True` is required because the repository is not from a trusted kernel publisher.
+Sentence Transformers does not select this kernel by default. Enable it with a `kernel_config`:
 
 ```python
 from sentence_transformers import MultiVectorEncoder
@@ -96,7 +96,7 @@ documents = model.encode_document(["Paris is the capital of France.", "Berlin is
 scores = model.similarity(queries, documents)
 ```
 
-`version=0` is needed because Sentence Transformers asks for version 1 when neither `version` nor `revision` is given, and this repository only has version 0. The mapping also applies to training losses that use the model's similarity function. Pin `revision` instead of `version` to freeze the code that runs on your Mac.
+`trust_remote_code=True` is required because `m4zar` is not a trusted publisher, and `version` because Sentence Transformers asks for version 1 by default. On CUDA this mapping replaces the default MaxSim kernel, so use it on a Mac.
 
 ## Scoring interface
 
@@ -111,17 +111,13 @@ scores = model.similarity(queries, documents)
 - The layers use dot products and do not normalize embeddings internally.
 - Scores are returned in `torch.float32`.
 
-## Precision, gradients and fallbacks
+## Precision and fallbacks
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact with `answerdotai/answerai-colbert-small-v1` in `float32`, scores differ from PyTorch's by at most 4.3e-3 and the nDCG@10 of the ranking goes from 0.7456 to 0.7436.
+`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
 
-Real document embeddings contain many nearly tied tokens, so the kernel often picks a different one than PyTorch and a training gradient can flow to the other token. In a batch of 32 queries and 256 SciFact documents, the gradient to the query tokens differs from a `float64` reference by 1.4% (relative L2 norm), and the gradient to the document tokens by 80%. PyTorch's own paths differ too: 0.05% and 25% in `float32`, 3.3% and 110% in `float16`.
-
-The fused path is skipped, and scoring falls back to PyTorch, for other or mismatched dtypes, devices other than `mps`, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass with gradients for the documents under `torch.use_deterministic_algorithms(True)` without `warn_only`. Double backward (`create_graph=True`) is not supported.
-
-Inside Sentence Transformers the fallback runs the scoring function of the layer the kernel replaces, so scores and gradients are identical to scoring without the kernel. Used on their own, as in the quickstart, the layers run a PyTorch reference that returns the same scores as Sentence Transformers.
+Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
 
 ## Support
 

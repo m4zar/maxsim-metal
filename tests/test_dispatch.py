@@ -65,14 +65,15 @@ def test_dispatch_values_and_gradients(adapter, monkeypatch, dtype, pairwise):
     assert calls == [True]
 
 
+@pytest.mark.parametrize("layer", ["MaxSim", "MaxSimPairwise"])
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-def test_other_devices_use_the_reference(adapter, monkeypatch, device):
+def test_other_devices_use_the_reference(adapter, monkeypatch, device, layer):
     gate = Mock(return_value=True)
     monkeypatch.setattr(adapter, "_has_metal", gate)
     monkeypatch.setitem(sys.modules, "maxsim_dispatch_probe._metal", SimpleNamespace(maxsim=lambda *args: "fused"))
     monkeypatch.setattr(adapter, "_reference", lambda *args: "reference")
     a, b = torch.randn(2, 3, 16), torch.randn(2, 5, 16)
-    assert adapter.MaxSim()(MpsInput(a, device), MpsInput(b, device), None, None) == "reference"
+    assert getattr(adapter, layer)()(MpsInput(a, device), MpsInput(b, device), None, None) == "reference"
     assert not gate.called
 
 
