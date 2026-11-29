@@ -38,6 +38,27 @@ def _reference(a, b, a_mask, b_mask, pairwise):
     return scores
 
 
+def _st_scores(a, b, a_mask, b_mask, pairwise):
+    from sentence_transformers.util.similarity import _fill_empty_document_scores
+
+    if b.shape[1] == 0:
+        shape = (len(b),) if pairwise else (len(a), len(b))
+        empty = torch.ones(shape, dtype=torch.bool, device=b.device)
+        return _fill_empty_document_scores(torch.zeros(shape, dtype=torch.float32, device=b.device), empty)
+    scores = torch.einsum("bsh,bth->bst" if pairwise else "ash,bth->abst", a, b)
+    if b_mask is not None:
+        mask = b_mask[:, None, :] if pairwise else b_mask[None, :, None, :]
+        # ST fills in place, which makes autograd copy the largest tensor in backward.
+        scores = scores.masked_fill(~mask.bool(), torch.finfo(scores.dtype).min)
+    scores = scores.max(-1).values.float()
+    if a_mask is not None:
+        scores = scores * (a_mask if pairwise else a_mask[:, None, :])
+    scores = scores.sum(-1)
+    if b_mask is not None:
+        scores = _fill_empty_document_scores(scores, ~b_mask.bool().any(-1))
+    return scores
+
+
 def _score(layer, a, b, a_mask, b_mask, pairwise):
     if (
         torch.compiler.is_compiling()
@@ -58,6 +79,8 @@ def _score(layer, a, b, a_mask, b_mask, pairwise):
         # Used on its own, a layer has no original to fall back to.
         if isinstance(layer, (MaxSim, MaxSimPairwise)):
             return _reference(a, b, a_mask, b_mask, pairwise)
+        if torch.is_grad_enabled() and (a.requires_grad or b.requires_grad):
+            return _st_scores(a, b, a_mask, b_mask, pairwise)
         return type(layer).forward(layer, a, b, a_mask, b_mask)
 
     from ._metal import maxsim
