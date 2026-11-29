@@ -121,7 +121,7 @@ Real document embeddings contain many nearly tied tokens, so the kernel often pi
 
 The fused path is skipped, and scoring falls back to PyTorch, for other or mismatched dtypes, devices other than `mps`, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass with gradients for the documents under `torch.use_deterministic_algorithms(True)` without `warn_only`. Double backward (`create_graph=True`) is not supported.
 
-Inside Sentence Transformers the fallback runs the scoring function of the layer the kernel replaces, so scores and gradients are identical to scoring without the kernel. Used on their own, as in the quickstart, the layers run a PyTorch reference that returns the same scores.
+Inside Sentence Transformers the fallback runs the scoring function of the layer the kernel replaces, so scores and gradients are identical to scoring without the kernel. Used on their own, as in the quickstart, the layers run a PyTorch reference that returns the same scores as Sentence Transformers.
 
 ## Support
 

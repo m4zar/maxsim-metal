@@ -67,11 +67,12 @@ def test_fallback_matches_original_scoring(layers, monkeypatch, device, dtype, m
     observed = operation(a, b, a_mask, b_mask)
     spy.assert_called_once()
     assert torch.equal(observed, expected)
-    weights = torch.randn_like(observed)
-    gradients = torch.autograd.grad(observed, (a, b), weights) if grad else ()
-    expected_gradients = torch.autograd.grad(expected, (a, b), weights) if grad else ()
-    for actual, target in zip(gradients, expected_gradients, strict=True):
-        assert torch.equal(actual, target)
+    if grad:
+        weights = torch.randn_like(observed)
+        for actual, target in zip(
+            torch.autograd.grad(observed, (a, b), weights), torch.autograd.grad(expected, (a, b), weights), strict=True
+        ):
+            assert torch.equal(actual, target)
 
 
 @pytest.mark.parametrize("device", DEVICES)
