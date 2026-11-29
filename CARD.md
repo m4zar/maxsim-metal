@@ -96,7 +96,7 @@ documents = model.encode_document(["Paris is the capital of France.", "Berlin is
 scores = model.similarity(queries, documents)
 ```
 
-The mapping also applies to training losses that use the model's similarity function. Pin `revision` instead of `version` to freeze the code that runs on your Mac.
+`version=0` is needed because Sentence Transformers asks for version 1 when neither `version` nor `revision` is given, and this repository only has version 0. The mapping also applies to training losses that use the model's similarity function. Pin `revision` instead of `version` to freeze the code that runs on your Mac.
 
 ## Scoring interface
 
@@ -115,11 +115,13 @@ The mapping also applies to training losses that use the model's similarity func
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. Where two document tokens are nearly tied, the kernel can pick a different one than PyTorch, which rounds each similarity to the input dtype first. The scores stay close, but a training gradient may flow to the other token.
+`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact with `answerdotai/answerai-colbert-small-v1` in `float32`, scores differ from PyTorch's by at most 4e-3 and the nDCG@10 of the ranking goes from 0.7456 to 0.7436.
 
-The fused path is skipped for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass under `torch.use_deterministic_algorithms(True)`. Double backward (`create_graph=True`) is not supported.
+Real document embeddings contain many nearly tied tokens, so the kernel often picks a different one than PyTorch and a training gradient can flow to the other token. In a batch of 32 queries and 256 SciFact documents, the gradient to the query tokens differs from a `float64` reference by 1.4% (relative L2 norm), and the gradient to the document tokens by 80%. PyTorch's own `float16` path differs by 3.3% and 110%.
 
-When the fused path is skipped, the layers run the scoring function of the layer they replace. Inside Sentence Transformers that is its own `MaxSim` implementation, so the result is the same as without the kernel. Used on their own, as in the quickstart, they run a PyTorch reference with the same semantics.
+The fused path is skipped, and scoring falls back to PyTorch, for other dtypes, devices other than `mps`, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass with gradients for the documents under `torch.use_deterministic_algorithms(True)`. Double backward (`create_graph=True`) is not supported.
+
+Inside Sentence Transformers the fallback runs the scoring function of the layer the kernel replaces, so scores and gradients are identical to scoring without the kernel. Used on their own, as in the quickstart, the layers run a PyTorch reference that returns the same scores.
 
 ## Support
 

@@ -1,11 +1,10 @@
-"""Check that the fallback inside Sentence Transformers is the original scoring, exactly."""
+"""Check that inside Sentence Transformers the fallback is the original scoring, exactly."""
 
 from __future__ import annotations
 
 import importlib.util
-import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import kernels.layer.layer as layer_library
@@ -21,26 +20,27 @@ DEVICES = ["cpu"] + (["mps"] if torch.backends.mps.is_available() else [])
 
 @pytest.fixture
 def layers(monkeypatch):
-    root = Path(__file__).resolve().parents[1] / "torch-ext/maxsim_metal"
-    package = ModuleType("_maxsim_fallback_tests")
-    package.__path__ = [str(root)]
-    monkeypatch.setitem(sys.modules, package.__name__, package)
-    spec = importlib.util.spec_from_file_location(package.__name__ + ".layers", root / "layers.py")
+    path = Path(__file__).resolve().parents[1] / "torch-ext/maxsim_metal/layers.py"
+    spec = importlib.util.spec_from_file_location("maxsim_fallback_probe.layers", path)
     module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "_has_metal", lambda: False)
     monkeypatch.setattr(layer_library, "get_kernel", lambda *args, **kwargs: SimpleNamespace(layers=module))
-    monkeypatch.setattr(layer_library.LayerRepository, "_resolve_revision", lambda self: "test")
     monkeypatch.setattr(layer_library, "_CACHED_LAYER", {})
     return module
 
 
-def kernelized(original, name, layer_name, device):
+def kernelized(layers, pairwise, device):
+    original, name, layer = (
+        (colbert._MaxSimPairwise, "STMaxSimPairwise", layers.MaxSimPairwise)
+        if pairwise
+        else (colbert._MaxSim, "STMaxSim", layers.MaxSim)
+    )
     operation = original()
-    mapping = {name: {device: LayerRepository("test/maxsim", layer_name=layer_name, version=0)}}
+    mapping = {name: {device: LayerRepository("test/maxsim", layer_name=layer.__name__, revision="test")}}
     with use_kernel_mapping(mapping, inherit_mapping=False):
         kernelize(operation, mode=Mode.INFERENCE, device=device)
+    assert operation.forward.__func__ is layer.forward
     return operation
 
 
@@ -49,15 +49,11 @@ def kernelized(original, name, layer_name, device):
 @pytest.mark.parametrize("masked", [False, True])
 @pytest.mark.parametrize("pairwise", [False, True])
 def test_fallback_matches_original_scoring(layers, monkeypatch, device, dtype, masked, pairwise):
-    original, name, function = (
-        (colbert._MaxSimPairwise, "STMaxSimPairwise", "_maxsim_score_pairs")
-        if pairwise
-        else (colbert._MaxSim, "STMaxSim", "_maxsim_score_documents")
-    )
+    function = "_maxsim_score_pairs" if pairwise else "_maxsim_score_documents"
     reference = getattr(similarity, function)
     spy = Mock(wraps=reference)
     monkeypatch.setattr(colbert, function, spy)
-    operation = kernelized(original, name, "MaxSimPairwise" if pairwise else "MaxSim", device)
+    operation = kernelized(layers, pairwise, device)
     torch.manual_seed(0)
     a = torch.randn(3, 5, 16, device=device, dtype=dtype).requires_grad_()
     b = torch.randn(3, 7, 16, device=device, dtype=dtype).requires_grad_()
@@ -78,7 +74,9 @@ def test_fallback_matches_original_scoring(layers, monkeypatch, device, dtype, m
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_zero_width_documents_match_original_scoring(layers, device):
-    operation = kernelized(colbert._MaxSim, "STMaxSim", "MaxSim", device)
-    a, b = torch.randn(2, 4, 16, device=device), torch.randn(3, 0, 16, device=device)
-    assert torch.equal(operation(a, b, None, None), similarity._maxsim_score_documents(a, b, None, None))
+@pytest.mark.parametrize("pairwise", [False, True])
+def test_zero_width_documents_match_original_scoring(layers, device, pairwise):
+    reference = similarity._maxsim_score_pairs if pairwise else similarity._maxsim_score_documents
+    operation = kernelized(layers, pairwise, device)
+    a, b = torch.randn(3, 4, 16, device=device), torch.randn(3, 0, 16, device=device)
+    assert torch.equal(operation(a, b, None, None), reference(a, b, None, None))

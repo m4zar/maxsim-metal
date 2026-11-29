@@ -55,6 +55,7 @@ def _score(layer, a, b, a_mask, b_mask, pairwise):
             and not torch.is_deterministic_algorithms_warn_only_enabled()
         )
     ):
+        # Used on its own, a layer has no original to fall back to.
         if isinstance(layer, (MaxSim, MaxSimPairwise)):
             return _reference(a, b, a_mask, b_mask, pairwise)
         return type(layer).forward(layer, a, b, a_mask, b_mask)
