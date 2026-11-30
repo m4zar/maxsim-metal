@@ -187,6 +187,7 @@ _CHUNK_ELEMENTS = 1 << 25
 class _MaxSim(torch.autograd.Function):
     @staticmethod
     def forward(ctx, a, b, a_mask, b_mask, pairwise):
+        originals = a, b
         a, b = a.half().contiguous(), b.half().contiguous()
         (Q, Lq, D), (N, Ld, _) = a.shape, b.shape
         with_idx = any(ctx.needs_input_grad[:2])
@@ -198,7 +199,12 @@ class _MaxSim(torch.autograd.Function):
         _library(D, pairwise, with_idx).maxsim(
             a, b, *masks, scores, N, Lq, Ld, *flags, idx, threads=[32 * (1 if pairwise else Q), N], group_size=[32, 1]
         )
-        ctx.save_for_backward(a, b, a_mask, idx)
+        # Save the original inputs, not the fp16 copies: the copies die with the forward, the
+        # originals are alive in the caller's graph anyway, and the backward then gathers the
+        # precision the user passed in (-704 MiB at 16 x 5000 x 512 fp32, measured). The same
+        # choice as the lik Triton kernels; the backward is no longer the exact adjoint of the
+        # fp16 forward, which once_differentiable already forbids differentiating through.
+        ctx.save_for_backward(*originals, a_mask, idx)
         return scores
 
     @staticmethod
