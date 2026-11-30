@@ -174,14 +174,91 @@ def _library(dim: int, pairwise: bool, with_idx: bool):
     return torch.mps.compile_shader(_HEADER + defines + _SHADER)
 
 
+# The backward gathers the original inputs, so the shader reads the caller's dtype; bfloat16
+# arrives as raw bits and is shifted into a float32 on load.
+_BACKWARD_TYPES = {torch.float16: ("half", 0), torch.float32: ("float", 0), torch.bfloat16: ("ushort", 1)}
+
+_BACKWARD_SHADER = r"""
+#include <metal_stdlib>
+using namespace metal;
+
+// Backward of maxsim. One simdgroup per (query, query token) -- (pair, token) when PAIR --
+// walks the documents in order, gathers each winning row through idx, and accumulates both
+// gradients in fp32 without materializing the gather: grad_a in registers, grad_b through
+// atomics, the same accumulation index_add_ would do. Lane l owns dims l, l + 32, ..., so
+// every lane step covers one coalesced row segment; a wide D adds passes of eight per lane.
+METAL_FUNC float a_at(device const AT* p, ulong i) {
+    return A_SHIFT ? as_type<float>(uint(p[i]) << 16) : float(p[i]);
+}
+METAL_FUNC float b_at(device const BT* p, ulong i) {
+    return B_SHIFT ? as_type<float>(uint(p[i]) << 16) : float(p[i]);
+}
+
+kernel void maxsim_backward(
+    device const float* grad [[buffer(0)]],  // (Q, N), or (N) when PAIR
+    device const AT* a [[buffer(1)]],         // (Q, Lq, D), or (N, Lq, D) when PAIR
+    device const BT* b [[buffer(2)]],         // (N, Ld, D)
+    device const uchar* am [[buffer(3)]],     // (Q, Lq); a placeholder without a mask
+    device const int* idx [[buffer(4)]],      // (Q * N, Lq), or (N, Lq) when PAIR
+    device float* ga [[buffer(5)]],           // (Q, Lq, D); a placeholder unless grad_a is needed
+    device float* gb [[buffer(6)]],           // (N, Ld, D); a placeholder unless grad_b is needed
+    constant uint& N [[buffer(7)]],
+    constant uint& Lq [[buffer(8)]],
+    constant uint& Ld [[buffer(9)]],
+    constant uint& has_am [[buffer(10)]],
+    constant uint& grad_a [[buffer(11)]],
+    constant uint& grad_b [[buffer(12)]],
+    uint2 tg [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {
+  const uint s = tg.y % Lq, q = tg.y / Lq;  // q is the pair index when PAIR
+  const uint J = (DIM + 31) / 32;           // dims each lane owns, strided by 32
+  for (uint j0 = 0; j0 < J; j0 += 8) {     // a pass keeps eight dims per lane in registers
+    const uint jn = min(J - j0, 8u);
+    float av[8], acc[8];
+    for (uint jj = 0; jj < jn; ++jj) {
+      const uint d = lane + 32 * (j0 + jj);
+      av[jj] = d < DIM ? a_at(a, (ulong)(q * Lq + s) * DIM + d) : 0.0f;
+      acc[jj] = 0.0f;
+    }
+    // A pair has no document axis: its walk is the pair's own index, folded away at compile time.
+    for (uint m = PAIR ? q : 0u; m < (PAIR ? q + 1u : N); ++m) {
+      const uint oi = PAIR ? q : q * N + m;
+      // A multiply, never a select: a masked token with a NaN grade still propagates it.
+      float w = PAIR ? grad[q] : grad[q * N + m];
+      if (has_am) w *= (float)am[(ulong)q * Lq + s];
+      const uint row = (uint)idx[(ulong)oi * Lq + s];
+      for (uint jj = 0; jj < jn; ++jj) {
+        const uint d = lane + 32 * (j0 + jj);
+        if (d < DIM) {
+          if (grad_a) acc[jj] += w * b_at(b, (ulong)row * DIM + d);
+          if (grad_b)
+            atomic_fetch_add_explicit((device atomic_float*)&gb[(ulong)row * DIM + d], w * av[jj],
+                                      memory_order_relaxed);
+        }
+      }
+    }
+    if (grad_a) {
+      for (uint jj = 0; jj < jn; ++jj) {
+        const uint d = lane + 32 * (j0 + jj);
+        if (d < DIM) ga[(ulong)(q * Lq + s) * DIM + d] = acc[jj];
+      }
+    }
+  }
+}
+"""
+
+
+@functools.cache
+def _backward_library(dim: int, pairwise: bool, a_type: tuple, b_type: tuple):
+    defines = f"#define DIM {dim}\n#define PAIR {int(pairwise)}\n"
+    defines += f"#define AT {a_type[0]}\n#define A_SHIFT {a_type[1]}\n#define BT {b_type[0]}\n#define B_SHIFT {b_type[1]}\n"
+    return torch.mps.compile_shader(defines + _BACKWARD_SHADER)
+
+
 def _mask(mask, shape):
     if mask is not None and mask.ndim != 2:
         raise ValueError(f"Expected a 2D mask, got {mask.ndim}D")
     return None if mask is None else mask.bool().expand(shape).to(torch.uint8).contiguous()
-
-
-# Target size, in elements, of the tensors the backward pass gathers per chunk of documents (at least one document).
-_CHUNK_ELEMENTS = 1 << 25
 
 
 class _MaxSim(torch.autograd.Function):
@@ -204,6 +281,7 @@ class _MaxSim(torch.autograd.Function):
         # precision the user passed in (-704 MiB at 16 x 5000 x 512 fp32, measured). The same
         # choice as the lik Triton kernels; the backward is no longer the exact adjoint of the
         # fp16 forward, which once_differentiable already forbids differentiating through.
+        ctx.pairwise = pairwise
         ctx.save_for_backward(*originals, a_mask, idx)
         return scores
 
@@ -211,19 +289,38 @@ class _MaxSim(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad):
         a, b, a_mask, idx = ctx.saved_tensors
-        Q, Lq, D = a.shape
-        weight = grad.reshape(Q, -1, 1) * (1 if a_mask is None else a_mask[:, None])
-        rows, b_rows = idx.view(Q, -1, Lq), b.view(-1, D)
-        grad_a = torch.zeros_like(a, dtype=torch.float32) if ctx.needs_input_grad[0] else None
-        grad_b = torch.zeros_like(b, dtype=torch.float32) if ctx.needs_input_grad[1] else None
-        step = max(1, _CHUNK_ELEMENTS // (Q * Lq * D))
-        for start in range(0, rows.shape[1], step):
-            chunk, w = rows[:, start : start + step], weight[:, start : start + step]
-            if grad_a is not None:
-                picked = b_rows.index_select(0, chunk.reshape(-1)).view(*chunk.shape, D)
-                grad_a += torch.einsum("qms,qmsd->qsd", w, picked.float())
-            if grad_b is not None:
-                grad_b.view(-1, D).index_add_(0, chunk.reshape(-1), (w[..., None] * a[:, None].float()).reshape(-1, D))
+        if a.shape[0] == 0 or a.shape[1] == 0 or b.shape[1] == 0:
+            # Without document tokens idx points into an empty buffer, and without queries or
+            # query tokens there is no group to dispatch: the reference leaves every gradient at zero.
+            return (
+                torch.zeros(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None,
+                torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None,
+                None, None, None,
+            )
+        grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None
+        grad_b = torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None
+        grad, a, b = (t if t.is_contiguous() else t.contiguous() for t in (grad, a, b))
+        try:
+            a_type, b_type = _BACKWARD_TYPES[a.dtype], _BACKWARD_TYPES[b.dtype]
+        except KeyError as error:
+            raise RuntimeError(f"the backward gathers the original inputs; the Metal path cannot read {error}") from error
+        _backward_library(a.shape[2], ctx.pairwise, a_type, b_type).maxsim_backward(
+            grad,
+            a,
+            b,
+            a_mask if a_mask is not None else grad,
+            idx,
+            grad_a if grad_a is not None else grad,
+            grad_b if grad_b is not None else grad,
+            b.shape[0],
+            a.shape[1],
+            b.shape[1],
+            int(a_mask is not None),
+            int(grad_a is not None),
+            int(grad_b is not None),
+            threads=[32, a.shape[0] * a.shape[1]],
+            group_size=[32, 1],
+        )
         return grad_a, grad_b, None, None, None
 
 

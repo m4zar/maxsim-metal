@@ -119,6 +119,21 @@ def test_nan_propagates_like_the_reference(kernel):
     torch.testing.assert_close(observed, reference(a.float(), b.float(), am, bm, False), atol=0.005, rtol=0.005, equal_nan=True)
 
 
+def test_masked_query_token_propagates_a_nan_grade(kernel):
+    metal_module(kernel)
+    torch.manual_seed(3)
+    a, b = torch.randn(2, 5, 32, device="mps").half(), torch.randn(3, 9, 32, device="mps").half()
+    am = torch.ones(2, 5, dtype=torch.bool, device="mps")
+    a[0, 1], am[0, 1] = float("nan"), False  # a masked query token still carries a * 0 semantics
+    a, b = a.requires_grad_(), b.requires_grad_()
+    observed = kernel.layers.MaxSim()(a, b, am, None)
+    weights = torch.randn_like(observed)
+    weights[0] = float("nan")  # a NaN grade reaches the masked token: 0 * NaN must stay NaN
+    grad_a, grad_b = torch.autograd.grad(observed, (a, b), weights)
+    assert grad_a[0, 1].isnan().all()
+    assert grad_b.isnan().any()
+
+
 @pytest.mark.parametrize("numeric", [lambda m: m.float() * 0.5, lambda m: m.to(torch.uint8)], ids=["float", "uint8"])
 def test_document_mask_may_be_numeric(kernel, numeric):
     metal_module(kernel)
@@ -128,6 +143,46 @@ def test_document_mask_may_be_numeric(kernel, numeric):
     bm[1] = False
     observed = kernel.layers.MaxSim()(a, b, None, numeric(bm))
     torch.testing.assert_close(observed, reference(a.float(), b.float(), None, bm, False), atol=0.005, rtol=0.005)
+
+
+def test_deterministic_mode_routes_to_the_reference(kernel):
+    metal_module(kernel)
+    torch.manual_seed(17)
+    a = F.normalize(torch.randn(3, 17, 64, device="mps"), dim=-1).half().requires_grad_()
+    b = F.normalize(torch.randn(3, 37, 64, device="mps"), dim=-1).half().requires_grad_()
+    am = torch.rand(3, 17, device="mps") > 0.3
+    bm = torch.rand(3, 37, device="mps") > 0.3
+    bm[1] = False
+    was_deterministic = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        observed = kernel.layers.MaxSim()(a, b, am, bm)
+        grads = torch.autograd.grad(observed.sum(), (a, b))
+    finally:
+        torch.use_deterministic_algorithms(was_deterministic)
+    # The fused path scores in fp16; the deterministic fallback runs the reference formulation
+    # on the raw dtype, so equality here proves the atomics were not used.
+    assert torch.equal(observed, reference(a, b, am, bm, False))
+    expected = reference(a.float(), b.float(), am, bm, False)
+    for actual, target in zip(grads, torch.autograd.grad(expected.sum(), (a, b))):
+        assert actual.dtype == torch.float16 and relative_error(actual, target) < 0.03
+
+
+def test_non_contiguous_inputs_keep_the_gradients(kernel):
+    metal_module(kernel)
+    torch.manual_seed(23)
+    a = torch.randn(3, 34, 2, 64, device="mps").half()[:, :, 0].requires_grad_()
+    b = torch.randn(5, 74, 2, 64, device="mps").half()[:, :, 1].requires_grad_()
+    assert not a.is_contiguous() and not b.is_contiguous()
+    observed = kernel.layers.MaxSim()(a, b, None, None)
+    expected = reference(a.contiguous().float(), b.contiguous().float(), None, None, False)
+    torch.testing.assert_close(observed, expected, atol=0.005, rtol=0.005)
+    weights = torch.randn_like(observed)
+    for actual, target in zip(
+        torch.autograd.grad((observed * weights).sum(), (a, b)),
+        torch.autograd.grad((expected * weights).sum(), (a, b)),
+    ):
+        assert actual.dtype == torch.float16 and relative_error(actual, target) < 0.03
 
 
 def test_invalid_inputs_raise(kernel):
@@ -198,7 +253,15 @@ def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
     assert b.grad[0].float().abs().sum(-1).tolist() == [0.0] * 4 + [36.0] + [0.0] * 27
 
 
-def test_many_documents_and_chunked_backward(kernel):
+def test_backward_without_document_tokens_matches_the_reference(kernel):
+    metal = metal_module(kernel)
+    a = torch.randn(2, 3, 16, device="mps").half().requires_grad_()
+    b = torch.randn(2, 0, 16, device="mps").half().requires_grad_()
+    grad_a, grad_b = torch.autograd.grad(metal.maxsim(a, b, None, None, False).sum(), (a, b))
+    assert grad_a.abs().sum() == 0 and grad_b.numel() == 0
+
+
+def test_many_documents_backward(kernel):
     metal_module(kernel)
     torch.manual_seed(7)
     a = F.normalize(torch.randn(8, 20, 200, device="mps"), dim=-1).half().requires_grad_()
