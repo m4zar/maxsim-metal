@@ -21,7 +21,7 @@ The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK)](https://g
 
 The `MaxSim` and `MaxSimPairwise` interfaces and PyTorch reference behavior follow the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels) package used by Sentence Transformers on CUDA, which builds on LIK.
 
-The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code. A Metal 4 path is also proposed upstream in [hcompai/late-interaction-kernels#116](https://github.com/hcompai/late-interaction-kernels/pull/116).
+The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code.
 
 This package uses the Apache 2.0 license, as do LIK and the Sentence Transformers package.
 
@@ -73,7 +73,11 @@ scores.sum().backward()
 
 ## Sentence Transformers
 
-Sentence Transformers does not select this kernel by default. Enable it with a `kernel_config`:
+Sentence Transformers 6.3.0 or newer does not select this kernel by default. Enable it with a `kernel_config`:
+
+```bash
+pip install "sentence-transformers[kernels]>=6.3.0"
+```
 
 ```python
 from sentence_transformers import MultiVectorEncoder
@@ -103,8 +107,10 @@ scores = model.similarity(queries, documents)
 | `MaxSim` | `[Nq, Lq, dim]` | `[Nd, Ld, dim]` | `[Nq, Nd]` |
 | `MaxSimPairwise` | `[B, Lq, dim]` | `[B, Ld, dim]` | `[B]` |
 
+`MaxSim` scores every query against every document, for example for in-batch training. `MaxSimPairwise` scores corresponding pairs, for example for reranking, without computing the full cross product.
+
 - Inputs must share the embedding dimension, device, and dtype.
-- Masks have shape `[batch_size, sequence_length]`, with `True` for valid tokens and `False` for padding. Pass `None` for either mask to include all tokens.
+- Masks have shape `[batch_size, sequence_length]`, with `True` for valid tokens and `False` for padding, on the same device as the embeddings. Pass `None` for either mask to include all tokens.
 - Query masks exclude tokens from the sum. Document masks exclude tokens from the maximum. Documents with no valid tokens receive a score of `-1e9`.
 - The layers use dot products and do not normalize embeddings internally.
 - Scores are returned in `torch.float32`.
@@ -116,6 +122,15 @@ Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses 
 `float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
 
 Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
+
+## Performance
+
+On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of repeated runs:
+
+| Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
+| --- | --- | --- | --- | --- |
+| `float32` | 4.37 s | 0.30 s | 394 MiB | 22 MiB |
+| `float16` | 3.88 s | 0.25 s | 202 MiB | 15 MiB |
 
 ## Support
 

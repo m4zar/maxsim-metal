@@ -49,8 +49,7 @@ def reference(a, b, am, bm, pairwise):
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
 @pytest.mark.parametrize("device", DEVICES)
 def test_masked_scores_and_gradients(kernel, pairwise, dtype, device, monkeypatch):
-    if not kernel.layers._has_metal():
-        pytest.skip("The fused provider is not available")
+    metal_module(kernel)
 
     def unexpected_reference(*args, **kwargs):
         pytest.fail("Expected the fused provider, got reference scoring")
@@ -187,8 +186,7 @@ def test_reference_contract(kernel, pairwise):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
-    if not kernel.layers._has_metal():
-        pytest.skip("The fused provider is not available")
+    metal_module(kernel)
     token = F.pad(torch.tensor([1.0, 0.5, -0.5, 0.25], device=device), (0, 12))
     a = token.expand(1, 16, 16).half().requires_grad_()
     b = F.pad(torch.stack([-token, token * 0.5, token * 0.5, token * 0.5, token]), (0, 0, 0, 27)).unsqueeze(0)
@@ -201,8 +199,7 @@ def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
 
 
 def test_many_documents_and_chunked_backward(kernel):
-    if not kernel.layers._has_metal():
-        pytest.skip("An Apple GPU is required")
+    metal_module(kernel)
     torch.manual_seed(7)
     a = F.normalize(torch.randn(8, 20, 200, device="mps"), dim=-1).half().requires_grad_()
     b = F.normalize(torch.randn(2500, 3, 200, device="mps"), dim=-1).half().requires_grad_()

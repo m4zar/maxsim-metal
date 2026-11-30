@@ -60,7 +60,6 @@ METAL_FUNC vec<half, 8> load8(constant short2* off, device const half* src, uint
   return v;
 }
 
-// Tests the bits, so it does not depend on what the compiler assumes about NaN under fast math.
 inline bool is_nan(float v) { return (as_type<uint>(v) & 0x7fffffffu) > 0x7f800000u; }
 
 // NaN beats every number; otherwise the larger value wins and ties go to the smaller doc token index.
@@ -193,6 +192,7 @@ class _MaxSim(torch.autograd.Function):
         with_idx = any(ctx.needs_input_grad[:2])
         scores = torch.empty(N if pairwise else (Q, N), dtype=torch.float32, device=a.device)
         idx = torch.empty(N * (1 if pairwise else Q) * Lq if with_idx else 1, dtype=torch.int32, device=a.device)
+        # The shader takes every buffer, so an unused mask or index gets a placeholder.
         masks = [scores if m is None else m for m in (a_mask, b_mask)]
         flags = [int(m is not None) for m in (a_mask, b_mask)]
         _library(D, pairwise, with_idx).maxsim(
