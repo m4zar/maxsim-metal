@@ -21,7 +21,7 @@ The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK)](https://g
 
 The `MaxSim` and `MaxSimPairwise` interfaces and PyTorch reference behavior follow the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels) package used by Sentence Transformers on CUDA, which builds on LIK.
 
-The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code. I've also proposed a Metal 4 path upstream in [hcompai/late-interaction-kernels#116](https://github.com/hcompai/late-interaction-kernels/pull/116).
+The Metal shaders here are a separate implementation. They do not reuse LIK's Triton kernels or port its existing Metal code.
 
 This package uses the Apache 2.0 license, as do LIK and the Sentence Transformers package.
 
@@ -39,8 +39,6 @@ One simdgroup scores each query and document pair with Metal 4 tensor ops, on Ap
 
 - An Apple Silicon Mac, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend.
 - No Xcode or Metal toolchain is needed. The shader compiles at runtime with `torch.mps.compile_shader`.
-
-The kernel probes the GPU's cooperative tensor layout on first use. If the layout or shader compilation is unsupported, scoring falls back to PyTorch. Older macOS and PyTorch versions also use the PyTorch path. See [Precision and fallbacks](#precision-and-fallbacks).
 
 Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15 and 2.11, and on an M2 (macOS 26.6.1) with PyTorch 2.15. PyTorch 2.10 and 2.6 use the PyTorch scoring path.
 
@@ -75,16 +73,32 @@ scores.sum().backward()
 
 ## Sentence Transformers
 
-With a Sentence Transformers version that selects this kernel on `mps`, set `use_kernels=True` when loading a `MultiVectorEncoder`:
+Sentence Transformers 6.3.0 or newer does not select this kernel by default. Enable it with a `kernel_config`:
+
+```bash
+pip install "sentence-transformers[kernels]>=6.3.0"
+```
 
 ```python
 from sentence_transformers import MultiVectorEncoder
+from transformers import KernelConfig
 
-model = MultiVectorEncoder("lightonai/LateOn", device="mps", use_kernels=True)
+model = MultiVectorEncoder(
+    "lightonai/mLateOn",
+    device="mps",
+    kernel_config=KernelConfig(
+        {
+            "STMaxSim": {"mps": ("m4zar/maxsim-metal:MaxSim", {"version": 0, "trust_remote_code": True})},
+            "STMaxSimPairwise": {"mps": ("m4zar/maxsim-metal:MaxSimPairwise", {"version": 0, "trust_remote_code": True})},
+        },
+    ),
+)
 queries = model.encode_query(["What is the capital of France?"])
 documents = model.encode_document(["Paris is the capital of France.", "Berlin is the capital of Germany."])
 scores = model.similarity(queries, documents)
 ```
+
+`trust_remote_code=True` is required because `m4zar` is not a trusted publisher, and `version` because Sentence Transformers asks for version 1 by default. On CUDA this mapping disables the default MaxSim kernel, so use it only on a Mac.
 
 ## Scoring interface
 
@@ -93,8 +107,10 @@ scores = model.similarity(queries, documents)
 | `MaxSim` | `[Nq, Lq, dim]` | `[Nd, Ld, dim]` | `[Nq, Nd]` |
 | `MaxSimPairwise` | `[B, Lq, dim]` | `[B, Ld, dim]` | `[B]` |
 
+`MaxSim` scores every query against every document, for example for in-batch training. `MaxSimPairwise` scores corresponding pairs, for example for reranking, without computing the full cross product.
+
 - Inputs must share the embedding dimension, device, and dtype.
-- Masks have shape `[batch_size, sequence_length]`, with `True` for valid tokens and `False` for padding. Pass `None` for either mask to include all tokens.
+- Masks have shape `[batch_size, sequence_length]`, with `True` for valid tokens and `False` for padding, on the same device as the embeddings. Pass `None` for either mask to include all tokens.
 - Query masks exclude tokens from the sum. Document masks exclude tokens from the maximum. Documents with no valid tokens receive a score of `-1e9`.
 - The layers use dot products and do not normalize embeddings internally.
 - Scores are returned in `torch.float32`.
@@ -103,9 +119,18 @@ scores = model.similarity(queries, documents)
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype.
+`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
 
-Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported GPU layouts or shader compilation, and a backward pass under `torch.use_deterministic_algorithms(True)`. Double backward (`create_graph=True`) is not supported.
+Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
+
+## Performance
+
+On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of repeated runs:
+
+| Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
+| --- | --- | --- | --- | --- |
+| `float32` | 4.37 s | 0.30 s | 394 MiB | 22 MiB |
+| `float16` | 3.88 s | 0.25 s | 202 MiB | 15 MiB |
 
 ## Support
 
