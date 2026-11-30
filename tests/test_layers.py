@@ -134,7 +134,10 @@ def test_document_mask_may_be_numeric(kernel, numeric):
 def test_invalid_inputs_raise(kernel):
     metal = metal_module(kernel)
     a, b = torch.randn(2, 5, 16, device="mps").half(), torch.randn(3, 7, 16, device="mps").half()
-    ones = lambda *shape: torch.ones(*shape, dtype=torch.bool, device="mps")  # noqa: E731
+
+    def ones(*shape):
+        return torch.ones(*shape, dtype=torch.bool, device="mps")
+
     for args, match in [
         ((a, b[..., :8], None, None, False), "Incompatible shapes"),
         ((a[0], b, None, None, False), "Incompatible shapes"),
