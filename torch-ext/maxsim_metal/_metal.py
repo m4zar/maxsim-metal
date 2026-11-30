@@ -44,17 +44,31 @@ constant short c_col[C_COLS] = C_COL;
 constant short c_row[C_ROWS] = C_ROW;
 constant ushort c_elem[C_COLS][C_ROWS] = C_ELEM;
 
+// SRC selects the element type of the a and b buffers: 0 fp16, 1 fp32, 2 bf16 (the top 16 bits of an
+// fp32). Non-fp16 inputs are rounded to fp16 while loading tiles, exactly as torch.Tensor.half() rounds
+// them, instead of a separate conversion pass before the shader.
+#if SRC == 1
+typedef float src_t;
+#define TO_HALF(v) half(v)
+#elif SRC == 2
+typedef ushort src_t;  // bf16 bits
+#define TO_HALF(v) half(as_type<float>((uint)(v) << 16))
+#else
+typedef half src_t;
+#define TO_HALF(v) (v)
+#endif
+
 // Eight elements of a tile at (row0, col0) of a (rows x DIM) matrix that spans SPAN rows; outside the matrix, 0.
 template <uint SPAN>
-METAL_FUNC vec<half, 8> load8(constant short2* off, device const half* src, uint row0, uint col0, uint rows,
+METAL_FUNC vec<half, 8> load8(constant short2* off, device const src_t* src, uint row0, uint col0, uint rows,
                               uint r, uint c) {
   vec<half, 8> v;
   if (row0 + SPAN <= rows && col0 + 16 <= DIM) {
-    for (ushort i = 0; i < 8; ++i) v[i] = src[(ulong)(r + off[i].y) * DIM + c + off[i].x];
+    for (ushort i = 0; i < 8; ++i) v[i] = TO_HALF(src[(ulong)(r + off[i].y) * DIM + c + off[i].x]);
   } else {
     for (ushort i = 0; i < 8; ++i) {
       const uint y = r + off[i].y, x = c + off[i].x;
-      v[i] = (y < rows && x < DIM) ? src[(ulong)y * DIM + x] : half(0);
+      v[i] = (y < rows && x < DIM) ? TO_HALF(src[(ulong)y * DIM + x]) : half(0);
     }
   }
   return v;
@@ -70,8 +84,8 @@ inline bool better(float v, uint j, float bv, uint bj) {
 // One simdgroup scores one (query, doc) pair, 16 query tokens at a time, against 32 doc tokens per step.
 // idx receives, per query token, the row of b (n * Ld + doc token) that attains the maximum.
 kernel void maxsim(
-    device const half* a [[buffer(0)]],     // (Q, Lq, D)
-    device const half* b [[buffer(1)]],     // (N, Ld, D)
+    device const src_t* a [[buffer(0)]],  // (Q, Lq, D)
+    device const src_t* b [[buffer(1)]],  // (N, Ld, D)
     device const uchar* am [[buffer(2)]],   // (Q, Lq)
     device const uchar* bm [[buffer(3)]],   // (N, Ld)
     device float* out [[buffer(4)]],        // (Q, N), or (N) when PAIR
@@ -86,14 +100,15 @@ kernel void maxsim(
   const uint n = tg.y;
   const uint q = PAIR ? n : tg.x;
   const ulong oi = PAIR ? (ulong)n : (ulong)q * N + n;
-  device const half* aq = a + (ulong)q * Lq * DIM;
-  device const half* bdoc = b + (ulong)n * Ld * DIM;
+  device const src_t* aq = a + (ulong)q * Lq * DIM;
+  device const src_t* bdoc = b + (ulong)n * Ld * DIM;
   device const uchar* bmask = bm + (ulong)n * Ld;
   COOPERATIVE_TENSORS
   const auto ia = ct_a.get_multidimensional_index(ushort(0)), ib = ct_b.get_multidimensional_index(ushort(0)),
              ic = ct_c.get_multidimensional_index(ushort(0));
 
   float total = 0.0f;
+  uint nv = 0;  // 1 once the document shows a valid token, so an empty one can be scored in the shader
   for (uint qb = 0; qb < (Lq + 15) / 16; ++qb) {
     float rmax[C_ROWS];    // running max of each query row this lane holds
     uint ri[C_ROWS] = {};  // and the doc token that attains it
@@ -112,6 +127,7 @@ kernel void maxsim(
       for (ushort c = 0; c < C_COLS; ++c) {
         const uint col = j0 + ic[0] + c_col[c];
         const bool valid = col < Ld && (!has_bm || bmask[col]);
+        if (valid) nv = 1;
         for (ushort s = 0; s < C_ROWS; ++s) {
           const float v = ct_c[c_elem[c][s]];
           if (valid && better(v, col, rmax[s], ri[s])) { rmax[s] = v; ri[s] = col; }
@@ -133,6 +149,7 @@ kernel void maxsim(
     }
   }
   total = simd_sum(total);
+  if (has_bm && simd_sum(nv) == 0) total = -1e9;  // a document without a valid token, as _reference scores it
   if (lane == 0) out[oi] = total;
 }
 """
@@ -169,8 +186,11 @@ def _defines(coords):
 
 
 @functools.cache
-def _library(dim: int, pairwise: bool, with_idx: bool):
-    defines = f"#define DIM {dim}\n#define PAIR {int(pairwise)}\n#define WIDX {int(with_idx)}\n{_layout()}\n"
+def _library(dim: int, pairwise: bool, with_idx: bool, src: int = 0):
+    defines = (
+        f"#define DIM {dim}\n#define PAIR {int(pairwise)}\n#define WIDX {int(with_idx)}\n#define SRC {src}\n"
+        f"{_layout()}\n"
+    )
     return torch.mps.compile_shader(_HEADER + defines + _SHADER)
 
 
@@ -258,6 +278,8 @@ def _backward_library(dim: int, pairwise: bool, a_type: tuple, b_type: tuple):
 def _mask(mask, shape):
     if mask is not None and mask.ndim != 2:
         raise ValueError(f"Expected a 2D mask, got {mask.ndim}D")
+    if mask is not None and mask.dtype == torch.bool and mask.is_contiguous() and tuple(mask.shape) == tuple(shape):
+        return mask  # one byte per element, as the shader reads it
     return None if mask is None else mask.bool().expand(shape).to(torch.uint8).contiguous()
 
 
@@ -265,15 +287,21 @@ class _MaxSim(torch.autograd.Function):
     @staticmethod
     def forward(ctx, a, b, a_mask, b_mask, pairwise):
         originals = a, b
-        a, b = a.half().contiguous(), b.half().contiguous()
         (Q, Lq, D), (N, Ld, _) = a.shape, b.shape
         with_idx = any(ctx.needs_input_grad[:2])
+        src = 0 if with_idx else {torch.float32: 1, torch.bfloat16: 2}.get(a.dtype, 0)
+        if src:
+            # No gradient is needed, so the shader rounds fp32 or bf16 to fp16 while loading tiles.
+            a, b = a.contiguous(), b.contiguous()
+        else:
+            # With a gradient, inputs keep being converted up front, as in the published kernel.
+            a, b = a.half().contiguous(), b.half().contiguous()
         scores = torch.empty(N if pairwise else (Q, N), dtype=torch.float32, device=a.device)
         idx = torch.empty(N * (1 if pairwise else Q) * Lq if with_idx else 1, dtype=torch.int32, device=a.device)
         # The shader takes every buffer, so an unused mask or index gets a placeholder.
         masks = [scores if m is None else m for m in (a_mask, b_mask)]
         flags = [int(m is not None) for m in (a_mask, b_mask)]
-        _library(D, pairwise, with_idx).maxsim(
+        _library(D, pairwise, with_idx, src).maxsim(
             a, b, *masks, scores, N, Lq, Ld, *flags, idx, threads=[32 * (1 if pairwise else Q), N], group_size=[32, 1]
         )
         # Save the original inputs, not the fp16 copies: the copies die with the forward, the
@@ -282,13 +310,13 @@ class _MaxSim(torch.autograd.Function):
         # choice as the lik Triton kernels; the backward is no longer the exact adjoint of the
         # fp16 forward, which once_differentiable already forbids differentiating through.
         ctx.pairwise = pairwise
-        ctx.save_for_backward(*originals, a_mask, idx)
+        ctx.save_for_backward(*originals, a_mask, b_mask, idx)
         return scores
 
     @staticmethod
     @once_differentiable
     def backward(ctx, grad):
-        a, b, a_mask, idx = ctx.saved_tensors
+        a, b, a_mask, b_mask, idx = ctx.saved_tensors
         if a.shape[0] == 0 or a.shape[1] == 0 or b.shape[1] == 0:
             # Without document tokens idx points into an empty buffer, and without queries or
             # query tokens there is no group to dispatch: the reference leaves every gradient at zero.
@@ -297,6 +325,10 @@ class _MaxSim(torch.autograd.Function):
                 torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None,
                 None, None, None,
             )
+        # The shader scores documents without a valid token -1e9 directly, so their incoming gradient
+        # is zeroed here, exactly as the masked_fill that used to follow the forward.
+        if b_mask is not None:
+            grad = grad * b_mask.any(-1)
         grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None
         grad_b = torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None
         grad, a, b = (t if t.is_contiguous() else t.contiguous() for t in (grad, a, b))
@@ -325,7 +357,13 @@ class _MaxSim(torch.autograd.Function):
 
 
 def maxsim(a, b, q_mask, d_mask, pairwise):
-    """Raw MaxSim scores of MPS tensors, computed in fp16; documents without a valid token are not masked here."""
-    if a.ndim != 3 or b.ndim != 3 or a.shape[-1] != b.shape[-1] or (pairwise and len(a) != len(b)):
-        raise ValueError(f"Incompatible shapes {tuple(a.shape)} and {tuple(b.shape)}")
+    """Raw MaxSim scores of MPS tensors, computed in fp16; documents without a valid token score -1e9."""
+    if (
+        a.ndim != 3
+        or b.ndim != 3
+        or a.shape[-1] != b.shape[-1]
+        or a.dtype != b.dtype
+        or (pairwise and len(a) != len(b))
+    ):
+        raise ValueError(f"Incompatible shapes or dtypes {tuple(a.shape)} ({a.dtype}) and {tuple(b.shape)} ({b.dtype})")
     return _MaxSim.apply(a, b, _mask(q_mask, a.shape[:2]), _mask(d_mask, b.shape[:2]), pairwise)
