@@ -294,7 +294,9 @@ class _MaxSim(torch.autograd.Function):
             # No gradient is needed, so the shader rounds fp32 or bf16 to fp16 while loading tiles.
             a, b = a.contiguous(), b.contiguous()
         else:
-            # With a gradient, inputs keep being converted up front, as in the published kernel.
+            # With a gradient, inputs keep being converted up front: the backward reads the
+            # originals, but reading them directly here would stream twice the bytes inside the
+            # matmul and measured ~40% slower at the large fp32 training shapes.
             a, b = a.half().contiguous(), b.half().contiguous()
         scores = torch.empty(N if pairwise else (Q, N), dtype=torch.float32, device=a.device)
         idx = torch.empty(N * (1 if pairwise else Q) * Lq if with_idx else 1, dtype=torch.int32, device=a.device)

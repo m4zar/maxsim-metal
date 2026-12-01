@@ -196,6 +196,7 @@ def test_invalid_inputs_raise(kernel):
         ((a, b[..., :8], None, None, False), "Incompatible shapes"),
         ((a[0], b, None, None, False), "Incompatible shapes"),
         ((a, b, None, None, True), "Incompatible shapes"),
+        ((a, b.float(), None, None, False), "or dtypes"),  # without the gate the raw call would silently coerce
         ((a, b, ones(5), None, False), "2D mask"),
         ((a, b, None, ones(2, 7), False), "expand"),
     ]:
