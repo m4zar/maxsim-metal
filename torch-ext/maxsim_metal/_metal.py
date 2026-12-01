@@ -327,8 +327,9 @@ class _MaxSim(torch.autograd.Function):
                 torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None,
                 None, None, None,
             )
-        # The shader scores documents without a valid token -1e9 directly, so their incoming gradient
-        # is zeroed here, exactly as the masked_fill that used to follow the forward.
+        # The shader scores documents without a valid token -1e9 directly, so their incoming
+        # gradient is zeroed here. A multiply, never a select: a NaN grade on an empty document
+        # still propagates, where the masked_fill this replaced would have zeroed it.
         if b_mask is not None:
             grad = grad * b_mask.any(-1)
         grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None

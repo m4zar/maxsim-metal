@@ -134,6 +134,21 @@ def test_masked_query_token_propagates_a_nan_grade(kernel):
     assert grad_b.isnan().any()
 
 
+def test_empty_document_propagates_a_nan_grade(kernel):
+    metal_module(kernel)
+    torch.manual_seed(3)
+    a, b = torch.randn(2, 5, 32, device="mps").half(), torch.randn(3, 9, 32, device="mps").half()
+    bm = torch.ones(3, 9, dtype=torch.bool, device="mps")
+    bm[1] = False  # a document without any token
+    a, b = a.requires_grad_(), b.requires_grad_()
+    observed = kernel.layers.MaxSim()(a, b, None, bm)
+    weights = torch.zeros_like(observed)
+    weights[0, 1] = float("nan")  # the whole grade lands on the empty document
+    grad_a, grad_b = torch.autograd.grad(observed, (a, b), weights)
+    assert grad_a[0].isnan().all()
+    assert grad_b[1, 0].isnan().all()  # the gather row of an empty document is its token 0
+
+
 @pytest.mark.parametrize("numeric", [lambda m: m.float() * 0.5, lambda m: m.to(torch.uint8)], ids=["float", "uint8"])
 def test_document_mask_may_be_numeric(kernel, numeric):
     metal_module(kernel)
