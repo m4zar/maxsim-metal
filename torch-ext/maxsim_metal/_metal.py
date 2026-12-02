@@ -115,8 +115,10 @@ kernel void maxsim(
         const bool valid = col < Ld && (!has_bm || bmask[col]);
         if (valid) nv = 1;
         for (ushort s = 0; s < C_ROWS; ++s) {
-          const float v = ct_c[c_elem[c][s]];
-          if (valid && better(v, col, rmax[s], ri[s])) { rmax[s] = v; ri[s] = col; }
+          // A masked column reads as the reference's fill, so it loses to any finite score and
+          // beats a valid -inf.
+          const float v = valid ? ct_c[c_elem[c][s]] : -FLT_MAX;
+          if (better(v, col, rmax[s], ri[s])) { rmax[s] = v; ri[s] = col; }
         }
       }
     }
@@ -199,15 +201,17 @@ kernel void maxsim_backward(
     device const AT* a [[buffer(1)]],         // (Q, Lq, D), or (N, Lq, D) when PAIR
     device const BT* b [[buffer(2)]],         // (N, Ld, D)
     device const uchar* am [[buffer(3)]],     // (Q, Lq); a placeholder without a mask
-    device const int* idx [[buffer(4)]],      // (Q * N, Lq), or (N, Lq) when PAIR
-    device float* ga [[buffer(5)]],           // (Q, Lq, D); a placeholder unless grad_a is needed
-    device float* gb [[buffer(6)]],           // (N, Ld, D); a placeholder unless grad_b is needed
-    constant uint& N [[buffer(7)]],
-    constant uint& Lq [[buffer(8)]],
-    constant uint& Ld [[buffer(9)]],
-    constant uint& has_am [[buffer(10)]],
-    constant uint& grad_a [[buffer(11)]],
-    constant uint& grad_b [[buffer(12)]],
+    device const uchar* bm [[buffer(4)]],     // (N, Ld); a placeholder without a mask
+    device const int* idx [[buffer(5)]],      // (Q * N, Lq), or (N, Lq) when PAIR
+    device float* ga [[buffer(6)]],           // (Q, Lq, D); a placeholder unless grad_a is needed
+    device float* gb [[buffer(7)]],           // (N, Ld, D); a placeholder unless grad_b is needed
+    constant uint& N [[buffer(8)]],
+    constant uint& Lq [[buffer(9)]],
+    constant uint& Ld [[buffer(10)]],
+    constant uint& has_am [[buffer(11)]],
+    constant uint& has_bm [[buffer(12)]],
+    constant uint& grad_a [[buffer(13)]],
+    constant uint& grad_b [[buffer(14)]],
     uint2 tg [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]]) {
   const uint s = tg.y % Lq, q = tg.y / Lq;  // q is the pair index when PAIR
@@ -217,15 +221,19 @@ kernel void maxsim_backward(
     float av[8], acc[8];
     for (uint jj = 0; jj < jn; ++jj) {
       const uint d = lane + 32 * (j0 + jj);
-      av[jj] = d < DIM ? a_at(a, (ulong)(q * Lq + s) * DIM + d) : 0.0f;
+      av[jj] = d < DIM ? a_at(a, ((ulong)q * Lq + s) * DIM + d) : 0.0f;
       acc[jj] = 0.0f;
     }
     // A pair has no document axis: its walk is the pair's own index, folded away at compile time.
     for (uint m = PAIR ? q : 0u; m < (PAIR ? q + 1u : N); ++m) {
-      const uint oi = PAIR ? q : q * N + m;
+      const ulong oi = PAIR ? (ulong)q : (ulong)q * N + m;
+      // A mask byte is a truth value, not a number, so a True stored as 255 must not scale w.
       float w = grad[oi];
-      if (has_am) w *= (float)am[(ulong)q * Lq + s];
-      const uint row = (uint)idx[(ulong)oi * Lq + s];
+      if (has_am) w *= (float)(am[(ulong)q * Lq + s] != 0);
+      const uint row = (uint)idx[oi * Lq + s];
+      // The fill of a masked column can win the maximum only where every valid score loses to
+      // it, and the reference sends no gradient there.
+      if (has_bm && bm[(ulong)row] == 0) w = 0.0f;
       for (uint jj = 0; jj < jn; ++jj) {
         const uint d = lane + 32 * (j0 + jj);
         if (d < DIM) {
@@ -239,7 +247,7 @@ kernel void maxsim_backward(
     if (grad_a) {
       for (uint jj = 0; jj < jn; ++jj) {
         const uint d = lane + 32 * (j0 + jj);
-        if (d < DIM) ga[(ulong)(q * Lq + s) * DIM + d] = acc[jj];
+        if (d < DIM) ga[((ulong)q * Lq + s) * DIM + d] = acc[jj];
       }
     }
   }
@@ -263,6 +271,7 @@ def _mask(mask, shape):
 class _MaxSim(torch.autograd.Function):
     @staticmethod
     def forward(ctx, a, b, a_mask, b_mask, pairwise):
+        a, b = a.resolve_neg(), b.resolve_neg()
         originals = a, b  # the backward gathers the caller's inputs, not the fp16 copies
         a, b = a.half().contiguous(), b.half().contiguous()
         (Q, Lq, D), (N, Ld, _) = a.shape, b.shape
@@ -287,13 +296,14 @@ class _MaxSim(torch.autograd.Function):
             grad = grad.masked_fill(~b_mask.any(-1), 0)
         grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None
         grad_b = torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None
-        grad, a, b = grad.contiguous(), a.contiguous(), b.contiguous()
+        grad, a, b = grad.resolve_neg().contiguous(), a.contiguous(), b.contiguous()
         library = _backward_library(a.shape[2], ctx.pairwise, _BACKWARD_TYPES[a.dtype], _BACKWARD_TYPES[b.dtype])
         library.maxsim_backward(
             grad,
             a,
             b,
             a_mask if a_mask is not None else grad,
+            b_mask if b_mask is not None else grad,
             idx,
             grad_a if grad_a is not None else grad,
             grad_b if grad_b is not None else grad,
@@ -301,6 +311,7 @@ class _MaxSim(torch.autograd.Function):
             a.shape[1],
             b.shape[1],
             int(a_mask is not None),
+            int(b_mask is not None),
             int(grad_a is not None),
             int(grad_b is not None),
             threads=[32, a.shape[0] * a.shape[1]],
@@ -315,4 +326,9 @@ def maxsim(a, b, q_mask, d_mask, pairwise):
         raise ValueError(f"Incompatible shapes {tuple(a.shape)} and {tuple(b.shape)}")
     if a.numel() == 0 or b.numel() == 0:
         raise ValueError("Empty inputs are scored by the reference")
+    for name, tensor in (("queries", a), ("documents", b)):
+        if tensor.dtype not in {torch.float16, torch.float32, torch.bfloat16}:
+            raise ValueError(f"{name} must be float16, bfloat16 or float32, got {tensor.dtype}")
+    if a.dtype != b.dtype:
+        raise ValueError(f"queries and documents must share a dtype, got {a.dtype} and {b.dtype}")
     return _MaxSim.apply(a, b, _mask(q_mask, a.shape[:2]), _mask(d_mask, b.shape[:2]), pairwise)

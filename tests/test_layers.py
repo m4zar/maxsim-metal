@@ -134,6 +134,68 @@ def test_masked_query_token_propagates_a_nan_grade(kernel):
     assert grad_b.isnan().any()
 
 
+def test_mask_bytes_do_not_scale_the_gradient(kernel):
+    metal_module(kernel)
+    torch.manual_seed(3)
+    a = F.normalize(torch.randn(2, 3, 16, device="mps"), dim=-1).half().requires_grad_()
+    b = F.normalize(torch.randn(2, 4, 16, device="mps"), dim=-1).half().requires_grad_()
+    # A True byte is not always the value 1, so the shader must read the mask as a truth value.
+    padded = torch.full((2, 3), 255, dtype=torch.uint8, device="mps").view(torch.bool)
+    canonical = torch.ones(2, 3, dtype=torch.bool, device="mps")
+    weights = torch.randn_like(kernel.layers.MaxSim()(a, b, canonical, None))
+    gradients = {}
+    for name, mask in (("canonical", canonical), ("padded", padded)):
+        observed = kernel.layers.MaxSim()(a, b, mask, None)
+        gradients[name] = torch.autograd.grad(observed, (a, b), weights)
+    for actual, target in zip(gradients["canonical"], gradients["padded"]):
+        torch.testing.assert_close(actual, target)
+
+
+def test_negative_views_keep_the_gradient_sign(kernel):
+    metal_module(kernel)
+    torch.manual_seed(3)
+    a = F.normalize(torch.randn(2, 3, 16, device="mps"), dim=-1).half().requires_grad_()
+    b = F.normalize(torch.randn(2, 4, 16, device="mps"), dim=-1).half().requires_grad_()
+    queries, documents = torch._neg_view(a), torch._neg_view(b)
+    observed = kernel.layers.MaxSim()(queries, documents, None, None)
+    expected = reference(queries.float(), documents.float(), None, None, False)
+    torch.testing.assert_close(observed, expected, atol=0.005, rtol=0.005)
+    weights = torch._neg_view(torch.randn_like(observed))
+    for actual, target in zip(
+        torch.autograd.grad(observed, (queries, documents), weights),
+        torch.autograd.grad(expected, (queries, documents), weights),
+    ):
+        assert actual.dtype == torch.float16 and relative_error(actual, target) < 0.03
+
+
+def test_a_masked_token_never_wins_the_maximum(kernel):
+    metal_module(kernel)
+    a = torch.ones(1, 1, 4, device="mps").half().requires_grad_()
+    b = torch.tensor([[[1.0, 1.0, 1.0, 1.0], [-float("inf")] * 4]], device="mps").half().requires_grad_()
+    bm = torch.tensor([[False, True]], device="mps")
+    observed = kernel.layers.MaxSim()(a, b, None, bm)
+    expected = reference(a.float(), b.float(), None, bm, False)
+    # The reference fills masked columns with the lowest float32, so a valid -inf loses to the
+    # fill and no gradient flows to the document.
+    assert torch.equal(observed, expected)
+    grad_a, grad_b = torch.autograd.grad(observed, (a, b), torch.ones_like(observed))
+    assert grad_a.abs().sum() == 0 and grad_b.abs().sum() == 0
+
+
+def test_a_masked_nan_row_does_not_reach_the_query_gradient(kernel):
+    metal_module(kernel)
+    a = torch.ones(1, 1, 4, device="mps").half().requires_grad_()
+    b = torch.tensor([[[2.0, 2.0, 2.0, 2.0], [float("nan")] * 4]], device="mps").half().requires_grad_()
+    bm = torch.tensor([[True, False]], device="mps")
+    observed = kernel.layers.MaxSim()(a, b, None, bm)
+    grad_a, grad_b = torch.autograd.grad(observed, (a, b), torch.ones_like(observed))
+    # The backward reads only the winning row. The dense reference evaluates 0 * NaN on the
+    # losing row and returns NaN here.
+    torch.testing.assert_close(grad_a.float(), torch.full((1, 1, 4), 2.0, device="mps"))
+    torch.testing.assert_close(grad_b[0, 0].float(), torch.ones(4, device="mps"))
+    assert grad_b[0, 1].abs().sum() == 0
+
+
 @pytest.mark.parametrize("numeric", [lambda m: m.float() * 0.5, lambda m: m.to(torch.uint8)], ids=["float", "uint8"])
 def test_document_mask_may_be_numeric(kernel, numeric):
     metal_module(kernel)
@@ -173,6 +235,8 @@ def test_invalid_inputs_raise(kernel):
         ((a, b[..., :8], None, None, False), "Incompatible shapes"),
         ((a[0], b, None, None, False), "Incompatible shapes"),
         ((a, b, None, None, True), "Incompatible shapes"),
+        ((a.to(torch.int32), b, None, None, False), "float16, bfloat16 or float32"),
+        ((a, b.float(), None, None, False), "share a dtype"),
         ((a, b[:, :0], None, None, False), "Empty inputs"),
         ((a, b, ones(5), None, False), "2D mask"),
         ((a, b, None, ones(2, 7), False), "expand"),
