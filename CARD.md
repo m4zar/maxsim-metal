@@ -119,18 +119,23 @@ scores = model.similarity(queries, documents)
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
+`float32` and `bfloat16` inputs are computed in `float16`, and gradients are returned in the input dtype, gathered from the original inputs rather than rounded copies. On SciFact, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, which is common in real embeddings, a training gradient can flow to a different token than in PyTorch.
 
 Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
 
 ## Performance
 
-On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of repeated runs:
+On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of 31 interleaved runs in High Power mode:
 
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
-| `float32` | 4.37 s | 0.30 s | 394 MiB | 22 MiB |
-| `float16` | 3.88 s | 0.25 s | 202 MiB | 15 MiB |
+| `float32` | 2.16 s | 0.23 s | 386 MiB | 12 MiB |
+| `float16` | 1.96 s | 0.14 s | 197 MiB | 12 MiB |
+| `bfloat16` | 2.17 s | 0.19 s | 197 MiB | 12 MiB |
+
+For inference, `float16` is the recommended dtype. Scoring reads `float32` and `bfloat16` inputs directly and rounds them to `float16` while loading tiles, instead of converting up front. Against the previous published build this costs about 60% in `float32` and 25% in `bfloat16` on SciFact, at parity in `float16`, while scoring stays 9 to 15 times faster than PyTorch in every dtype.
+
+Training is faster than the previous build in every dtype and shape. Forward plus backward on the Sentence Transformers contrastive shapes (32 queries against 32 documents and the cached shape with 256 documents, dim 128, `float32`) takes 0.43 ms and 1.6 ms against PyTorch's 2.2 ms and 20.8 ms, and the backward peaks at 6.5 and 55.5 MiB above the inputs against PyTorch's 96.5 and 880 MiB.
 
 ## Support
 
