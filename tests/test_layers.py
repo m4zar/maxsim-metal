@@ -134,21 +134,6 @@ def test_masked_query_token_propagates_a_nan_grade(kernel):
     assert grad_b.isnan().any()
 
 
-def test_empty_document_propagates_a_nan_grade(kernel):
-    metal_module(kernel)
-    torch.manual_seed(3)
-    a, b = torch.randn(2, 5, 32, device="mps").half(), torch.randn(3, 9, 32, device="mps").half()
-    bm = torch.ones(3, 9, dtype=torch.bool, device="mps")
-    bm[1] = False  # a document without any token
-    a, b = a.requires_grad_(), b.requires_grad_()
-    observed = kernel.layers.MaxSim()(a, b, None, bm)
-    weights = torch.zeros_like(observed)
-    weights[0, 1] = float("nan")  # the whole grade lands on the empty document
-    grad_a, grad_b = torch.autograd.grad(observed, (a, b), weights)
-    assert grad_a[0].isnan().all()
-    assert grad_b[1, 0].isnan().all()  # the gather row of an empty document is its token 0
-
-
 @pytest.mark.parametrize("numeric", [lambda m: m.float() * 0.5, lambda m: m.to(torch.uint8)], ids=["float", "uint8"])
 def test_document_mask_may_be_numeric(kernel, numeric):
     metal_module(kernel)
@@ -158,29 +143,6 @@ def test_document_mask_may_be_numeric(kernel, numeric):
     bm[1] = False
     observed = kernel.layers.MaxSim()(a, b, None, numeric(bm))
     torch.testing.assert_close(observed, reference(a.float(), b.float(), None, bm, False), atol=0.005, rtol=0.005)
-
-
-def test_deterministic_mode_routes_to_the_reference(kernel):
-    metal_module(kernel)
-    torch.manual_seed(17)
-    a = F.normalize(torch.randn(3, 17, 64, device="mps"), dim=-1).half().requires_grad_()
-    b = F.normalize(torch.randn(3, 37, 64, device="mps"), dim=-1).half().requires_grad_()
-    am = torch.rand(3, 17, device="mps") > 0.3
-    bm = torch.rand(3, 37, device="mps") > 0.3
-    bm[1] = False
-    was_deterministic = torch.are_deterministic_algorithms_enabled()
-    torch.use_deterministic_algorithms(True)
-    try:
-        observed = kernel.layers.MaxSim()(a, b, am, bm)
-        grads = torch.autograd.grad(observed.sum(), (a, b))
-    finally:
-        torch.use_deterministic_algorithms(was_deterministic)
-    # The fused path scores in fp16; the deterministic fallback runs the reference formulation
-    # on the raw dtype, so equality here proves the atomics were not used.
-    assert torch.equal(observed, reference(a, b, am, bm, False))
-    expected = reference(a.float(), b.float(), am, bm, False)
-    for actual, target in zip(grads, torch.autograd.grad(expected.sum(), (a, b))):
-        assert actual.dtype == torch.float16 and relative_error(actual, target) < 0.03
 
 
 def test_non_contiguous_inputs_keep_the_gradients(kernel):
@@ -211,26 +173,12 @@ def test_invalid_inputs_raise(kernel):
         ((a, b[..., :8], None, None, False), "Incompatible shapes"),
         ((a[0], b, None, None, False), "Incompatible shapes"),
         ((a, b, None, None, True), "Incompatible shapes"),
-        ((a, b.float(), None, None, False), "or dtypes"),  # without the gate the raw call would silently coerce
+        ((a, b[:, :0], None, None, False), "Empty inputs"),
         ((a, b, ones(5), None, False), "2D mask"),
         ((a, b, None, ones(2, 7), False), "expand"),
     ]:
         with pytest.raises((ValueError, RuntimeError), match=match):
             metal.maxsim(*args)
-
-
-def test_exotic_dtype_raw_backward_raises_a_clear_error(kernel):
-    metal = metal_module(kernel)
-    torch.manual_seed(3)
-    # MPS cannot hold float64 tensors at all, so the dtype that actually reaches the backward
-    # error on device is float8: the layer routes it to the reference, the raw call scores it
-    # like the published kernel by converting to fp16, and the backward reads the originals.
-    a = F.normalize(torch.randn(2, 5, 16, device="mps"), dim=-1).to(torch.float8_e4m3fn).requires_grad_()
-    b = F.normalize(torch.randn(3, 7, 16, device="mps"), dim=-1).to(torch.float8_e4m3fn).requires_grad_()
-    observed = metal.maxsim(a, b, None, None, False)
-    torch.testing.assert_close(observed, reference(a.float(), b.float(), None, None, False), atol=1e-2, rtol=1e-3)
-    with pytest.raises(RuntimeError, match="float8_e4m3fn"):
-        torch.autograd.grad(observed.sum(), (a, b))
 
 
 def test_double_backward_is_not_supported(kernel):
@@ -283,19 +231,11 @@ def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
     assert b.grad[0].float().abs().sum(-1).tolist() == [0.0] * 4 + [36.0] + [0.0] * 27
 
 
-def test_backward_without_document_tokens_matches_the_reference(kernel):
-    metal = metal_module(kernel)
-    a = torch.randn(2, 3, 16, device="mps").half().requires_grad_()
-    b = torch.randn(2, 0, 16, device="mps").half().requires_grad_()
-    grad_a, grad_b = torch.autograd.grad(metal.maxsim(a, b, None, None, False).sum(), (a, b))
-    assert grad_a.abs().sum() == 0 and grad_b.numel() == 0
-
-
 def test_many_documents_backward(kernel):
     metal_module(kernel)
     torch.manual_seed(7)
-    a = F.normalize(torch.randn(8, 20, 200, device="mps"), dim=-1).half().requires_grad_()
-    b = F.normalize(torch.randn(2500, 3, 200, device="mps"), dim=-1).half().requires_grad_()
+    a = F.normalize(torch.randn(8, 20, 300, device="mps"), dim=-1).half().requires_grad_()
+    b = F.normalize(torch.randn(2500, 3, 300, device="mps"), dim=-1).half().requires_grad_()
     bm = torch.rand(2500, 3, device="mps") > 0.3
     observed = kernel.layers.MaxSim()(a, b, None, bm)
     expected = reference(a.float(), b.float(), None, bm, False)
