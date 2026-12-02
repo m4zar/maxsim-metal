@@ -219,6 +219,20 @@ def test_invalid_inputs_raise(kernel):
             metal.maxsim(*args)
 
 
+def test_exotic_dtype_raw_backward_raises_a_clear_error(kernel):
+    metal = metal_module(kernel)
+    torch.manual_seed(3)
+    # MPS cannot hold float64 tensors at all, so the dtype that actually reaches the backward
+    # error on device is float8: the layer routes it to the reference, the raw call scores it
+    # like the published kernel by converting to fp16, and the backward reads the originals.
+    a = F.normalize(torch.randn(2, 5, 16, device="mps"), dim=-1).to(torch.float8_e4m3fn).requires_grad_()
+    b = F.normalize(torch.randn(3, 7, 16, device="mps"), dim=-1).to(torch.float8_e4m3fn).requires_grad_()
+    observed = metal.maxsim(a, b, None, None, False)
+    torch.testing.assert_close(observed, reference(a.float(), b.float(), None, None, False), atol=1e-2, rtol=1e-3)
+    with pytest.raises(RuntimeError, match="float8_e4m3fn"):
+        torch.autograd.grad(observed.sum(), (a, b))
+
+
 def test_double_backward_is_not_supported(kernel):
     metal_module(kernel)
     a = torch.randn(2, 5, 16, device="mps").half().requires_grad_()
