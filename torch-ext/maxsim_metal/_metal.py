@@ -112,7 +112,8 @@ kernel void maxsim(
       }
       for (ushort c = 0; c < C_COLS; ++c) {
         const uint col = j0 + ic[0] + c_col[c];
-        const bool valid = col < Ld && (!has_bm || bmask[col]);
+        if (col >= Ld) continue;
+        const bool valid = !has_bm || bmask[col];
         if (valid) nv = 1;
         for (ushort s = 0; s < C_ROWS; ++s) {
           // A masked column reads as the reference's fill, so it loses to any finite score and
@@ -258,7 +259,9 @@ kernel void maxsim_backward(
 @functools.cache
 def _backward_library(dim: int, pairwise: bool, a_type: tuple, b_type: tuple):
     defines = f"#define DIM {dim}\n#define PAIR {int(pairwise)}\n"
-    defines += f"#define AT {a_type[0]}\n#define A_SHIFT {a_type[1]}\n#define BT {b_type[0]}\n#define B_SHIFT {b_type[1]}\n"
+    defines += (
+        f"#define AT {a_type[0]}\n#define A_SHIFT {a_type[1]}\n#define BT {b_type[0]}\n#define B_SHIFT {b_type[1]}\n"
+    )
     return torch.mps.compile_shader(defines + _BACKWARD_SHADER)
 
 
@@ -326,9 +329,4 @@ def maxsim(a, b, q_mask, d_mask, pairwise):
         raise ValueError(f"Incompatible shapes {tuple(a.shape)} and {tuple(b.shape)}")
     if a.numel() == 0 or b.numel() == 0:
         raise ValueError("Empty inputs are scored by the reference")
-    for name, tensor in (("queries", a), ("documents", b)):
-        if tensor.dtype not in {torch.float16, torch.float32, torch.bfloat16}:
-            raise ValueError(f"{name} must be float16, bfloat16 or float32, got {tensor.dtype}")
-    if a.dtype != b.dtype:
-        raise ValueError(f"queries and documents must share a dtype, got {a.dtype} and {b.dtype}")
     return _MaxSim.apply(a, b, _mask(q_mask, a.shape[:2]), _mask(d_mask, b.shape[:2]), pairwise)

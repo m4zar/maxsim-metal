@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -21,10 +20,10 @@ DEVICES = [
 ]
 
 
-def metal_module(kernel):
+def fused(kernel):
     if not kernel.layers._has_metal():
         pytest.skip("The fused provider is not available")
-    return sys.modules[kernel.layers.__name__.rpartition(".")[0] + "._metal"]
+    return kernel._private_for_testing
 
 
 def relative_error(actual, target):
@@ -49,7 +48,7 @@ def reference(a, b, am, bm, pairwise):
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
 @pytest.mark.parametrize("device", DEVICES)
 def test_masked_scores_and_gradients(kernel, pairwise, dtype, device, monkeypatch):
-    metal_module(kernel)
+    fused(kernel)
 
     def unexpected_reference(*args, **kwargs):
         pytest.fail("Expected the fused provider, got reference scoring")
@@ -80,7 +79,7 @@ def test_masked_scores_and_gradients(kernel, pairwise, dtype, device, monkeypatc
 @pytest.mark.parametrize("pairwise", [False, True])
 @pytest.mark.parametrize("trainable", ["queries", "documents"])
 def test_gradient_for_one_side_only(kernel, pairwise, trainable):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(5)
     a = F.normalize(torch.randn(3, 17, 64, device="mps"), dim=-1).half()
     b = F.normalize(torch.randn(3, 37, 64, device="mps"), dim=-1).half()
@@ -98,7 +97,7 @@ def test_gradient_for_one_side_only(kernel, pairwise, trainable):
 
 @pytest.mark.parametrize("dim", [4, 77, 100])
 def test_unaligned_dimension_and_lengths(kernel, dim):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(11)
     a, b = torch.randn(5, 19, dim, device="mps").half(), torch.randn(37, 41, dim, device="mps").half()
     # Not normalized, so reads past the embedding dimension would change the scores.
@@ -107,7 +106,7 @@ def test_unaligned_dimension_and_lengths(kernel, dim):
 
 
 def test_nan_propagates_like_the_reference(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(3)
     a, b = torch.randn(2, 5, 32, device="mps").half(), torch.randn(3, 9, 32, device="mps").half()
     am, bm = torch.ones(2, 5, dtype=torch.bool, device="mps"), torch.ones(3, 9, dtype=torch.bool, device="mps")
@@ -116,11 +115,13 @@ def test_nan_propagates_like_the_reference(kernel):
     b[2, 0], bm[2, 0] = float("nan"), False  # a masked document token is ignored
     observed = kernel.layers.MaxSim()(a, b, am, bm)
     assert observed.isnan().tolist() == [[True, True, True], [False, True, False]]
-    torch.testing.assert_close(observed, reference(a.float(), b.float(), am, bm, False), atol=0.005, rtol=0.005, equal_nan=True)
+    torch.testing.assert_close(
+        observed, reference(a.float(), b.float(), am, bm, False), atol=0.005, rtol=0.005, equal_nan=True
+    )
 
 
 def test_masked_query_token_propagates_a_nan_grade(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(3)
     a, b = torch.randn(2, 5, 32, device="mps").half(), torch.randn(3, 9, 32, device="mps").half()
     am = torch.ones(2, 5, dtype=torch.bool, device="mps")
@@ -135,7 +136,7 @@ def test_masked_query_token_propagates_a_nan_grade(kernel):
 
 
 def test_mask_bytes_do_not_scale_the_gradient(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(3)
     a = F.normalize(torch.randn(2, 3, 16, device="mps"), dim=-1).half().requires_grad_()
     b = F.normalize(torch.randn(2, 4, 16, device="mps"), dim=-1).half().requires_grad_()
@@ -152,7 +153,7 @@ def test_mask_bytes_do_not_scale_the_gradient(kernel):
 
 
 def test_negative_views_keep_the_gradient_sign(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(3)
     a = F.normalize(torch.randn(2, 3, 16, device="mps"), dim=-1).half().requires_grad_()
     b = F.normalize(torch.randn(2, 4, 16, device="mps"), dim=-1).half().requires_grad_()
@@ -169,7 +170,7 @@ def test_negative_views_keep_the_gradient_sign(kernel):
 
 
 def test_a_masked_token_never_wins_the_maximum(kernel):
-    metal_module(kernel)
+    fused(kernel)
     a = torch.ones(1, 1, 4, device="mps").half().requires_grad_()
     b = torch.tensor([[[1.0, 1.0, 1.0, 1.0], [-float("inf")] * 4]], device="mps").half().requires_grad_()
     bm = torch.tensor([[False, True]], device="mps")
@@ -182,8 +183,24 @@ def test_a_masked_token_never_wins_the_maximum(kernel):
     assert grad_a.abs().sum() == 0 and grad_b.abs().sum() == 0
 
 
+@pytest.mark.parametrize("masked", [False, True])
+def test_columns_past_the_document_never_win_the_maximum(kernel, masked):
+    fused(kernel)
+    a = torch.ones(1, 1, 4, device="mps").half()
+    b = torch.ones(2, 2, 4, device="mps").half()
+    b[0] = -float("inf")  # every score of the first document is -inf
+    b.requires_grad_()
+    bm = torch.ones(2, 2, dtype=torch.bool, device="mps") if masked else None
+    observed = kernel.layers.MaxSim()(a, b, None, bm)
+    expected = reference(a.float(), b.float(), None, bm, False)
+    assert torch.equal(observed, expected)
+    (actual,) = torch.autograd.grad(observed, b, torch.ones_like(observed))
+    (target,) = torch.autograd.grad(expected, b, torch.ones_like(expected))
+    torch.testing.assert_close(actual[1], target[1])  # the second document gets only its own gradient
+
+
 def test_a_masked_nan_row_does_not_reach_the_query_gradient(kernel):
-    metal_module(kernel)
+    fused(kernel)
     a = torch.ones(1, 1, 4, device="mps").half().requires_grad_()
     b = torch.tensor([[[2.0, 2.0, 2.0, 2.0], [float("nan")] * 4]], device="mps").half().requires_grad_()
     bm = torch.tensor([[True, False]], device="mps")
@@ -198,7 +215,7 @@ def test_a_masked_nan_row_does_not_reach_the_query_gradient(kernel):
 
 @pytest.mark.parametrize("numeric", [lambda m: m.float() * 0.5, lambda m: m.to(torch.uint8)], ids=["float", "uint8"])
 def test_document_mask_may_be_numeric(kernel, numeric):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(9)
     a, b = torch.randn(2, 6, 32, device="mps").half(), torch.randn(4, 12, 32, device="mps").half()
     bm = torch.rand(4, 12, device="mps") > 0.3
@@ -208,7 +225,7 @@ def test_document_mask_may_be_numeric(kernel, numeric):
 
 
 def test_non_contiguous_inputs_keep_the_gradients(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(23)
     a = torch.randn(3, 34, 2, 64, device="mps").half()[:, :, 0].requires_grad_()
     b = torch.randn(5, 74, 2, 64, device="mps").half()[:, :, 1].requires_grad_()
@@ -225,7 +242,7 @@ def test_non_contiguous_inputs_keep_the_gradients(kernel):
 
 
 def test_invalid_inputs_raise(kernel):
-    metal = metal_module(kernel)
+    metal = fused(kernel)
     a, b = torch.randn(2, 5, 16, device="mps").half(), torch.randn(3, 7, 16, device="mps").half()
 
     def ones(*shape):
@@ -235,8 +252,6 @@ def test_invalid_inputs_raise(kernel):
         ((a, b[..., :8], None, None, False), "Incompatible shapes"),
         ((a[0], b, None, None, False), "Incompatible shapes"),
         ((a, b, None, None, True), "Incompatible shapes"),
-        ((a.to(torch.int32), b, None, None, False), "float16, bfloat16 or float32"),
-        ((a, b.float(), None, None, False), "share a dtype"),
         ((a, b[:, :0], None, None, False), "Empty inputs"),
         ((a, b, ones(5), None, False), "2D mask"),
         ((a, b, None, ones(2, 7), False), "expand"),
@@ -246,7 +261,7 @@ def test_invalid_inputs_raise(kernel):
 
 
 def test_double_backward_is_not_supported(kernel):
-    metal_module(kernel)
+    fused(kernel)
     a = torch.randn(2, 5, 16, device="mps").half().requires_grad_()
     b = torch.randn(3, 7, 16, device="mps").half().requires_grad_()
     (grad,) = torch.autograd.grad(kernel.layers.MaxSim()(a, b, None, None).sum(), a, create_graph=True)
@@ -254,7 +269,7 @@ def test_double_backward_is_not_supported(kernel):
 
 
 def test_probe_and_shaders_are_compiled_once(kernel):
-    metal = metal_module(kernel)
+    metal = fused(kernel)
     a, b = torch.randn(2, 5, 16, device="mps").half(), torch.randn(3, 7, 16, device="mps").half()
     kernel.layers.MaxSim()(a, b, None, None)
     misses = metal._library.cache_info().misses
@@ -283,7 +298,7 @@ def test_reference_contract(kernel, pairwise):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
-    metal_module(kernel)
+    fused(kernel)
     token = F.pad(torch.tensor([1.0, 0.5, -0.5, 0.25], device=device), (0, 12))
     a = token.expand(1, 16, 16).half().requires_grad_()
     b = F.pad(torch.stack([-token, token * 0.5, token * 0.5, token * 0.5, token]), (0, 0, 0, 27)).unsqueeze(0)
@@ -296,7 +311,7 @@ def test_ties_send_the_gradient_to_the_first_document_token(kernel, device):
 
 
 def test_many_documents_backward(kernel):
-    metal_module(kernel)
+    fused(kernel)
     torch.manual_seed(7)
     a = F.normalize(torch.randn(8, 20, 300, device="mps"), dim=-1).half().requires_grad_()
     b = F.normalize(torch.randn(2500, 3, 300, device="mps"), dim=-1).half().requires_grad_()
