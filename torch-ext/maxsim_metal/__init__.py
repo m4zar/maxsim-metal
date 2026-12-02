@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from . import layers
+from . import _private_for_testing, layers
 
-__all__ = ["layers"]
+__all__ = ["_private_for_testing", "layers"]
