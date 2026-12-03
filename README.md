@@ -136,16 +136,20 @@ I also ran the official `training_contrastive.py` script with ModernBERT-base + 
 
 ### Training quality
 
-I compared the kernel with Sentence Transformers' own scoring on SciFact, using three seeds and 290 training steps per seed.
+I compared the kernel with Sentence Transformers' own scoring on SciFact using `answerdotai/answerai-colbert-small-v1`. I ran the experiment three times, with three seeds and 290 training steps per seed.
 
-| Metric | Mean difference (Metal minus PyTorch) | Variation between seeds |
-| --- | --- | --- |
-| Recall@10 | +0.0000 | 0.018 |
-| nDCG@10 | +0.0002 | 0.0135 |
-| MRR@10 | +0.0002 | 0.0161 |
-| Mean loss, last 50 steps | +0.0001 | 0.0111 |
+Both models are evaluated using Sentence Transformers' own scoring on the 300 test queries against 1,500 abstracts, including all relevant abstracts.
 
-The differences between the two implementations are smaller than the variation between seeds in these runs.
+| Metric | Mean difference, run 1 | Mean difference, run 2 | Mean difference, run 3 | Variation between seeds, run 1 |
+| --- | ---: | ---: | ---: | ---: |
+| Recall@10 | +0.0000 | +0.0011 | +0.0000 | 0.018 |
+| nDCG@10 | +0.0002 | +0.0015 | -0.0006 | 0.0135 |
+| MRR@10 | +0.0002 | +0.0017 | -0.0009 | 0.0161 |
+| Mean loss, last 50 steps | +0.0001 | +0.0000 | +0.0001 | 0.0111 |
+
+Differences are Metal minus PyTorch. In all three runs, the differences between implementations are smaller than the variation between seeds.
+
+Training on `mps` is not deterministic. Run `python benchmarks/training_quality.py` to reproduce the comparison.
 
 ## Support and contributions
 
