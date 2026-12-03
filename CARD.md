@@ -117,11 +117,13 @@ On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test qu
 
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
-| `float32` | 2.00 s | 0.15 s | 394 MiB | 21 MiB |
-| `float16` | 2.04 s | 0.15 s | 202 MiB | 15 MiB |
-| `bfloat16` | 2.32 s | 0.18 s | 202 MiB | 15 MiB |
+| `float32` | 2.16 s | 0.15 s | 394 MiB | 21 MiB |
+| `float16` | 1.94 s | 0.14 s | 202 MiB | 15 MiB |
+| `bfloat16` | 2.23 s | 0.17 s | 202 MiB | 15 MiB |
 
-Forward plus backward on the cached Sentence Transformers contrastive shape (32 queries against 256 documents, dim 128, `float32`) takes 1.5 ms against the PyTorch reference's 15.0 ms, with a peak of 29.0 MiB above the inputs against the reference's 440.1 MiB.
+Against the previously published build of this kernel, SciFact scoring measured 0 to 3 percent slower across three interleaved passes, within the run-to-run noise of the machine at the time.
+
+Forward plus backward on the Sentence Transformers contrastive shapes (32 queries against 32 documents and the cached shape with 256 documents, dim 128, `float32`) takes 0.39 ms and 1.35 ms against the PyTorch reference's 1.56 ms and 15.1 ms, with peaks of 3.6 and 29.1 MiB above the inputs against the reference's 48.0 and 440.1 MiB.
 
 Report issues in the [Hub discussions](https://huggingface.co/kernels/m4zar/maxsim-metal/discussions). Include your chip, macOS and PyTorch versions, input shapes and dtypes, and a minimal reproducer.
 

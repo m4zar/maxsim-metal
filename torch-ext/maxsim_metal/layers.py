@@ -62,7 +62,10 @@ def _score(layer, a, b, a_mask, b_mask, pairwise):
 
     from ._metal import maxsim
 
-    return maxsim(a, b, a_mask, b_mask, pairwise)
+    result = maxsim(a, b, a_mask, b_mask, pairwise)
+    if b_mask is not None:
+        result = result.masked_fill(~b_mask.bool().any(-1), -1e9)
+    return result
 
 
 class MaxSim(nn.Module):
