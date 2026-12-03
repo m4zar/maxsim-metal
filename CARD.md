@@ -14,7 +14,7 @@ tags:
 
 Fused Metal MaxSim scoring for Apple GPUs, packaged for [Hugging Face Kernels](https://huggingface.co/docs/kernels) and intended for [Sentence Transformers](https://sbert.net) on `mps`. It scores token embeddings from late interaction models such as [ColBERT](https://arxiv.org/abs/2004.12832), with inference and training support.
 
-The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK)](https://github.com/hcompai/late-interaction-kernels) by Aurélien Lac and Tony Wu at H Company. The Metal shaders here are a separate implementation that follows the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels) layers used by Sentence Transformers on CUDA. This package uses the Apache 2.0 license, as do LIK and Sentence Transformers.
+The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK) v0.4.5](https://github.com/hcompai/late-interaction-kernels/tree/4ea626dc035dc17a2b8cf5ec3a8b8c5673be8bc5) by Aurélien Lac and Tony Wu at H Company. The Metal shaders here are a separate implementation that follows the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels/tree/bdd235fe855f76464b278e2d088443b2b6249648) layers used by Sentence Transformers on CUDA. This package uses the Apache 2.0 license, as do LIK and Sentence Transformers.
 
 ## What does it compute?
 
@@ -99,7 +99,7 @@ scores = model.similarity(queries, documents)
 
 - Inputs must share the embedding dimension, device, and dtype.
 - Masks have shape `[batch_size, sequence_length]`, with `True` for valid tokens and `False` for padding, on the same device as the embeddings. Pass `None` for either mask to include all tokens.
-- Query masks exclude tokens from the sum. Document masks exclude tokens from the maximum. Documents with no valid tokens receive a score of `-1e9`.
+- Query masks exclude tokens from the sum. Document masks exclude tokens from the maximum. Documents with no valid tokens receive a score of `-1e9`, and a zero-width document returns `NaN` with a non-finite query, as PyTorch does.
 - The layers use dot products and do not normalize embeddings internally.
 - Scores are returned in `torch.float32`.
 
@@ -129,7 +129,7 @@ Report issues in the [Hub discussions](https://huggingface.co/kernels/m4zar/maxs
 
 ## Benchmarks
 
-The `benchmarks/` folder reproduces the numbers above from a checkout with the build directory. `python benchmarks/scifact.py` prints the SciFact table against Sentence Transformers' own scoring, interleaved, and needs `sentence-transformers`. `python benchmarks/training.py` prints the training line against `layers._reference`, the PyTorch scoring the layers fall back to. `kernels benchmark .` times the synthetic shapes of `benchmarks/benchmark.py` against the same reference and needs `pip install "kernels[benchmark]"`.
+The `benchmarks/` folder reproduces the SciFact table and the training line above from a checkout with the build directory. `python benchmarks/scifact.py` prints the SciFact table against Sentence Transformers' own scoring, interleaved, and needs `sentence-transformers`. `python benchmarks/training.py` prints the training line against `layers._reference`, the PyTorch scoring the layers fall back to. `kernels benchmark .` times the synthetic shapes of `benchmarks/benchmark.py` against the same reference and needs `pip install "kernels[benchmark]"`.
 
 ## Citation
 
