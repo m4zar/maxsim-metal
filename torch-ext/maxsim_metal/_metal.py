@@ -295,7 +295,11 @@ class _MaxSim(torch.autograd.Function):
         grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None
         grad_b = torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None
         grad, a, b = grad.resolve_neg().contiguous(), a.contiguous(), b.contiguous()
-        library = _backward_library(a.shape[2], ctx.pairwise, _BACKWARD_TYPES[a.dtype], _BACKWARD_TYPES[b.dtype])
+        try:
+            a_type, b_type = _BACKWARD_TYPES[a.dtype], _BACKWARD_TYPES[b.dtype]
+        except KeyError as error:
+            raise RuntimeError(f"the backward reads the original inputs and the Metal path cannot read {error}") from error
+        library = _backward_library(a.shape[2], ctx.pairwise, a_type, b_type)
         library.maxsim_backward(
             grad,
             a,
