@@ -328,6 +328,6 @@ def maxsim(a, b, q_mask, d_mask, pairwise):
         raise ValueError(f"Incompatible shapes {tuple(a.shape)} and {tuple(b.shape)}")
     if a.numel() == 0 or b.numel() == 0:
         raise ValueError("Empty inputs are scored by the reference")
-    if b.shape[0] * b.shape[1] >= 2**32:
+    if b.shape[0] * b.shape[1] >= 2**31:
         raise ValueError(f"{b.shape[0] * b.shape[1]} document tokens exceed the 32-bit index of the fused path")
     return _MaxSim.apply(a, b, _mask(q_mask, a.shape[:2]), _mask(d_mask, b.shape[:2]), pairwise)

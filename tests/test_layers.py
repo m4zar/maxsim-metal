@@ -263,10 +263,11 @@ def test_invalid_inputs_raise(kernel):
 def test_too_many_document_tokens_raise(kernel):
     metal = fused(kernel)
     a = torch.randn(1, 1, 4, device="mps").half()
-    # A stride-zero view holds the shape without allocating it.
-    b = torch.randn(1, 1, 4, device="mps").half().as_strided((2**32, 1, 4), (0, 4, 1))
-    with pytest.raises(ValueError, match="32-bit"):
-        metal.maxsim(a, b, None, None, False)
+    for documents in (2**31, 2**32):
+        # A stride-zero view holds the shape without allocating it.
+        b = torch.randn(1, 1, 4, device="mps").half().as_strided((documents, 1, 4), (0, 4, 1))
+        with pytest.raises(ValueError, match="32-bit"):
+            metal.maxsim(a, b, None, None, False)
 
 
 def test_exotic_dtype_raw_backward_raises_a_clear_error(kernel):
