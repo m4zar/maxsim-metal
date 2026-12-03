@@ -24,7 +24,7 @@ $$
 \operatorname{MaxSim}(Q, D) = \sum_{i \in \text{valid query tokens}} \max_{j \in \text{valid document tokens}} Q_i^\top D_j
 $$
 
-One simdgroup scores each query and document pair with Metal 4 tensor ops, on Apple GPUs running macOS 26. The `[Nq, Nd, Lq, Ld]` similarity tensor is never written to memory. This reduces intermediate memory use and can accelerate scoring, especially for larger batches or longer documents. Both layers support autograd.
+One simdgroup scores each query and document pair with Metal 4 tensor ops, on Apple GPUs running macOS 26. The `[Nq, Nd, Lq, Ld]` similarity tensor is never written to memory. This reduces intermediate memory use and can accelerate scoring, especially for larger batches or longer documents. Both layers support autograd, and the backward is a single Metal shader as well: it gathers the winning rows through the argmax and accumulates both gradients in `float32`.
 
 ## Quickstart
 
@@ -107,13 +107,13 @@ scores = model.similarity(queries, documents)
 
 Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses half precision with `float32` accumulation, so scores and gradients may differ slightly from full-precision PyTorch. Values outside ±65504 overflow when computed in `float16`.
 
-`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype. On SciFact with `float32` inputs, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, a training gradient can flow to a different token than in PyTorch.
+`float32` and `bfloat16` inputs are converted to `float16` internally, and gradients are returned in the input dtype, gathered from the original inputs rather than the converted copies, so a dtype the backward cannot read raises instead of scoring. On SciFact with `float32` inputs, scores differ from PyTorch's by at most 4.3e-3. Where document tokens are nearly tied, a training gradient can flow to a different token than in PyTorch. A NaN in a masked or losing document token does not reach the gradients, where the dense reference formulation evaluates 0 * NaN and returns NaN.
 
 Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
 
 ## Performance and support
 
-On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of 31 interleaved runs in High Power mode, peak memory above the inputs:
+On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of 31 interleaved runs in High Power mode, peak memory above the inputs. The PyTorch column is Sentence Transformers' scoring at main, without its pending MaxSim bmm change:
 
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test qu
 | `float16` | 1.94 s | 0.14 s | 202 MiB | 15 MiB |
 | `bfloat16` | 2.23 s | 0.17 s | 202 MiB | 15 MiB |
 
-Against the previously published build of this kernel, SciFact scoring measured 0 to 3 percent slower across three interleaved passes, within the run-to-run noise of the machine at the time.
+On par with the previously published build of this kernel: 0.99 to 1.04 times its SciFact scoring time across interleaved passes in High Power mode on AC.
 
 Forward plus backward on the Sentence Transformers contrastive shapes (32 queries against 32 documents and the cached shape with 256 documents, dim 128, `float32`) takes 0.39 ms and 1.35 ms against the PyTorch reference's 1.56 ms and 15.1 ms, with peaks of 3.6 and 29.1 MiB above the inputs against the reference's 48.0 and 440.1 MiB.
 
