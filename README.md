@@ -24,11 +24,11 @@ $$
 \operatorname{MaxSim}(Q, D) = \sum_{i \in \text{valid query tokens}} \max_{j \in \text{valid document tokens}} Q_i^\top D_j
 $$
 
-One simdgroup scores each query and document pair with Metal 4 tensor ops, on Apple GPUs running macOS 26. The `[Nq, Nd, Lq, Ld]` similarity tensor is never written to memory. This reduces intermediate memory use and can accelerate scoring, especially for larger batches or longer documents. Both layers support autograd, and the backward is a single Metal shader as well: it gathers the winning rows through the argmax and accumulates both gradients in `float32`.
+One simdgroup scores each query and document pair with Metal 4 tensor ops, on Apple GPUs running macOS 26. The `[Nq, Nd, Lq, Ld]` similarity tensor is never written to memory. This reduces intermediate memory use and can accelerate scoring, especially for larger batches or longer documents. Both layers support autograd. The backward also runs in a single Metal shader. It gathers the winning rows through the argmax and accumulates both gradients in `float32`.
 
 ## Quickstart
 
-Use a Mac with Apple Silicon, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend. No Xcode or Metal toolchain is needed: the shader compiles on the first call with `torch.mps.compile_shader`. PyTorch 2.10 and older uses the PyTorch scoring path.
+Use a Mac with Apple Silicon, macOS 26 or newer, and PyTorch 2.11 or newer with the `mps` backend. No Xcode or Metal toolchain is needed. The shader compiles on the first call with `torch.mps.compile_shader`. With PyTorch 2.10 or older, scoring falls back to PyTorch.
 
 ```bash
 pip install kernels
@@ -57,7 +57,7 @@ scores.sum().backward()
 
 `trust_remote_code=True` allows the loader to execute Python code from this kernel repository. The first call in a process compiles the shader and runs the layout probe.
 
-Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15.
+Tested on an M5 Max (macOS 27.2.1) with PyTorch 2.15 and `kernels` 0.18.3 and 0.19.1. All 119 tests pass with both versions of `kernels`.
 
 ## Sentence Transformers
 
@@ -111,9 +111,9 @@ Supports `float16`, `bfloat16`, and `float32` inputs. The accelerated path uses 
 
 Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boolean query masks, execution inside `torch.compile`, unsupported macOS, PyTorch, GPU layouts or shader compilation, and a backward pass with document gradients under `torch.use_deterministic_algorithms(True)`. Inside Sentence Transformers the fallback is its own scoring function, so scores and gradients match scoring without the kernel. Double backward (`create_graph=True`) is not supported.
 
-## Performance and support
+## Performance
 
-On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, median of 31 interleaved runs in High Power mode, peak memory above the inputs. The PyTorch column is Sentence Transformers' scoring at main, without its pending MaxSim bmm change:
+The table measures scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, on an M5 Max with macOS 27.2.1 and PyTorch 2.15. Times are medians of 31 interleaved runs in High Power mode, and peaks are memory above the inputs. The PyTorch column uses Sentence Transformers' own scoring on main, without the pending MaxSim `bmm` change.
 
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
@@ -121,15 +121,46 @@ On an M5 Max with macOS 27.2.1 and PyTorch 2.15, scoring the 300 SciFact test qu
 | `float16` | 1.94 s | 0.14 s | 202 MiB | 15 MiB |
 | `bfloat16` | 2.23 s | 0.17 s | 202 MiB | 15 MiB |
 
-On par with the previously published build of this kernel: 0.99 to 1.04 times its SciFact scoring time across interleaved passes in High Power mode on AC.
+The forward is unchanged from the previously published kernel, with SciFact scoring times at 0.99 to 1.04x those of the previous build.
 
-Forward plus backward on the Sentence Transformers contrastive shapes (32 queries against 32 documents and the cached shape with 256 documents, dim 128, `float32`) takes 0.39 ms and 1.35 ms against the PyTorch reference's 1.56 ms and 15.1 ms, with peaks of 3.6 and 29.1 MiB above the inputs against the reference's 48.0 and 440.1 MiB.
+### Training
 
-Report issues in the [Hub discussions](https://huggingface.co/kernels/m4zar/maxsim-metal/discussions). Include your chip, macOS and PyTorch versions, input shapes and dtypes, and a minimal reproducer.
+Forward and backward on the Sentence Transformers contrastive shapes, with dimension 128 and `float32` inputs.
+
+| Queries x documents | PyTorch reference | Metal | Peak, PyTorch | Peak, Metal |
+| --- | --- | --- | --- | --- |
+| 32 x 32 | 1.56 ms | 0.39 ms | 48.0 MiB | 3.6 MiB |
+| 32 x 256 | 15.1 ms | 1.35 ms | 440.1 MiB | 29.1 MiB |
+
+I also ran the official `training_contrastive.py` script with ModernBERT-base + Dense 128, batch size 32, fp32 weights and bf16 autocast. Over 50 steps and 5 interleaved runs, the full training step showed no measurable difference from Sentence Transformers' own scoring.
+
+### Training quality
+
+I compared the kernel with Sentence Transformers' own scoring on SciFact, using three seeds and 290 training steps per seed.
+
+| Metric | Mean difference | Variation between seeds |
+| --- | --- | --- |
+| Recall@10 | +0.0000 | 0.018 |
+| nDCG@10 | +0.0002 | 0.0135 |
+| MRR@10 | +0.0002 | 0.0161 |
+| Mean loss, last 50 steps | +0.0001 | 0.0111 |
+
+The differences between the two implementations are smaller than the variation between seeds in these runs.
+
+## Support and contributions
+
+Feedback, contributions and discussions about the kernel design and implementation are welcome. For questions or issues, use the [Hub discussions](https://huggingface.co/kernels/m4zar/maxsim-metal/discussions). I'm happy to help with usage, check other configurations and discuss possible improvements.
+
+When reporting an issue, include your chip, macOS and PyTorch versions, input shapes and dtypes, and a minimal reproducer.
 
 ## Benchmarks
 
-The `benchmarks/` folder reproduces the SciFact table and the training line above from a checkout with the build directory. `python benchmarks/scifact.py` prints the SciFact table against Sentence Transformers' own scoring, interleaved, and needs `sentence-transformers`. `python benchmarks/training.py` prints the training line against `layers._reference`, the PyTorch scoring the layers fall back to. `kernels benchmark .` times the synthetic shapes of `benchmarks/benchmark.py` against the same reference and needs `pip install "kernels[benchmark]"`.
+The `benchmarks/` folder contains the scoring benchmarks used for the results above. Run them from a checkout with the build directory.
+
+- `python benchmarks/scifact.py` compares scoring against Sentence Transformers' own implementation. Requires `sentence-transformers`.
+- `python benchmarks/training.py` measures forward, backward and memory against `layers._reference`.
+- `python benchmarks/training_quality.py` repeats the training quality comparison with its three seeds. Requires `sentence-transformers`. Training on `mps` is not deterministic, so a rerun gives slightly different values.
+- `kernels benchmark .` measures the synthetic shapes in `benchmarks/benchmark.py`. Requires `pip install "kernels[benchmark]"`.
 
 ## Citation
 
