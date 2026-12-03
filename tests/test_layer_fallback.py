@@ -2,32 +2,36 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
-import kernels.layer.layer as layer_library
 import pytest
 import torch
-from kernels import LayerRepository, Mode, kernelize, use_kernel_mapping
+from kernels import LocalLayerRepository, Mode, kernelize, use_kernel_mapping
 
-colbert = pytest.importorskip("sentence_transformers.multi_vector_encoder.scoring.colbert")
-similarity = pytest.importorskip("sentence_transformers.util.similarity")
+colbert = pytest.importorskip(
+    "sentence_transformers.multi_vector_encoder.scoring.colbert",
+    reason="needs the Sentence Transformers MaxSim kernel integration",
+)
+similarity = pytest.importorskip(
+    "sentence_transformers.util.similarity",
+    reason="needs the Sentence Transformers MaxSim kernel integration",
+)
 
-DEVICES = ["cpu"] + (["mps"] if torch.backends.mps.is_available() else [])
+ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.skipif(
+    not (ROOT / "build" / "torch-metal" / "metadata.json").exists(),
+    reason="needs the build directory, present on the kernel repository's v0 branch",
+)
 
 
 @pytest.fixture
 def layers(monkeypatch):
-    path = Path(__file__).resolve().parents[1] / "torch-ext/maxsim_metal/layers.py"
-    spec = importlib.util.spec_from_file_location("maxsim_fallback_probe.layers", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "_has_metal", lambda: False)
-    monkeypatch.setattr(layer_library, "get_kernel", lambda *args, **kwargs: SimpleNamespace(layers=module))
-    monkeypatch.setattr(layer_library, "_CACHED_LAYER", {})
-    return module
+    from kernels import get_local_kernel
+
+    kernel = get_local_kernel(ROOT)
+    monkeypatch.setattr(kernel.layers, "_has_metal", lambda: False)
+    return kernel.layers
 
 
 def kernelized(layers, pairwise, device):
@@ -37,11 +41,14 @@ def kernelized(layers, pairwise, device):
         else (colbert._MaxSim, "STMaxSim", layers.MaxSim)
     )
     operation = original()
-    mapping = {name: {device: LayerRepository("test/maxsim", layer_name=layer.__name__, revision="test")}}
+    mapping = {name: {device: LocalLayerRepository(ROOT, layer_name=layer.__name__)}}
     with use_kernel_mapping(mapping, inherit_mapping=False):
         kernelize(operation, mode=Mode.INFERENCE, device=device)
     assert operation.forward.__func__ is layer.forward
     return operation
+
+
+DEVICES = ["cpu"] + (["mps"] if torch.backends.mps.is_available() else [])
 
 
 @pytest.mark.parametrize("device", DEVICES)
