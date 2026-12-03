@@ -94,7 +94,6 @@ kernel void maxsim(
              ic = ct_c.get_multidimensional_index(ushort(0));
 
   float total = 0.0f;
-  uint nv = 0;  // 1 once the document shows a valid token, so an empty one can be scored in the shader
   for (uint qb = 0; qb < (Lq + 15) / 16; ++qb) {
     float rmax[C_ROWS];    // running max of each query row this lane holds
     uint ri[C_ROWS] = {};  // and the doc token that attains it
@@ -114,7 +113,6 @@ kernel void maxsim(
         const uint col = j0 + ic[0] + c_col[c];
         if (col >= Ld) continue;
         const bool valid = !has_bm || bmask[col];
-        if (valid) nv = 1;
         for (ushort s = 0; s < C_ROWS; ++s) {
           // A masked column reads as the reference's fill, so it loses to any finite score and
           // beats a valid -inf.
@@ -138,7 +136,6 @@ kernel void maxsim(
     }
   }
   total = simd_sum(total);
-  if (has_bm && simd_sum(nv) == 0) total = -1e9;  // a document without a valid token, as _reference scores it
   if (lane == 0) out[oi] = total;
 }
 """
@@ -268,7 +265,7 @@ def _backward_library(dim: int, pairwise: bool, a_type: tuple, b_type: tuple):
 def _mask(mask, shape):
     if mask is not None and mask.ndim != 2:
         raise ValueError(f"Expected a 2D mask, got {mask.ndim}D")
-    return None if mask is None else mask.bool().expand(shape).contiguous()
+    return None if mask is None else mask.bool().expand(shape).to(torch.uint8).contiguous()
 
 
 class _MaxSim(torch.autograd.Function):
@@ -295,8 +292,6 @@ class _MaxSim(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad):
         a, b, a_mask, b_mask, idx = ctx.saved_tensors
-        if b_mask is not None:  # documents without a valid token score a constant
-            grad = grad.masked_fill(~b_mask.any(-1), 0)
         grad_a = torch.empty(a.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[0] else None
         grad_b = torch.zeros(b.shape, dtype=torch.float32, device=a.device) if ctx.needs_input_grad[1] else None
         grad, a, b = grad.resolve_neg().contiguous(), a.contiguous(), b.contiguous()
@@ -324,7 +319,7 @@ class _MaxSim(torch.autograd.Function):
 
 
 def maxsim(a, b, q_mask, d_mask, pairwise):
-    """Raw MaxSim scores of MPS tensors, computed in fp16; documents without a valid token score -1e9."""
+    """Raw MaxSim scores of MPS tensors, computed in fp16; documents without a valid token are not masked here."""
     if a.ndim != 3 or b.ndim != 3 or a.shape[-1] != b.shape[-1] or (pairwise and len(a) != len(b)):
         raise ValueError(f"Incompatible shapes {tuple(a.shape)} and {tuple(b.shape)}")
     if a.numel() == 0 or b.numel() == 0:
