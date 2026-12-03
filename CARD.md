@@ -121,7 +121,7 @@ The table measures scoring the 300 SciFact test queries against all 5,183 abstra
 | `float16` | 1.94 s | 0.14 s | 202 MiB | 15 MiB |
 | `bfloat16` | 2.23 s | 0.17 s | 202 MiB | 15 MiB |
 
-The forward is unchanged from the previously published kernel, with SciFact scoring times at 0.99 to 1.04x those of the previous build.
+The forward keeps the algorithm of the previously published kernel, with the correctness fixes listed below. SciFact scoring times are 0.99 to 1.04x those of the previous build.
 
 ### Training
 
