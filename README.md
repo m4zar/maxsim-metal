@@ -14,7 +14,7 @@ tags:
 
 Fused Metal MaxSim scoring for Apple GPUs, packaged for [Hugging Face Kernels](https://huggingface.co/docs/kernels) and intended for [Sentence Transformers](https://sbert.net) on `mps`. It scores token embeddings from late interaction models such as [ColBERT](https://arxiv.org/abs/2004.12832), with inference and training support.
 
-The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK) v0.4.5](https://github.com/hcompai/late-interaction-kernels/tree/4ea626dc035dc17a2b8cf5ec3a8b8c5673be8bc5) by Aurélien Lac and Tony Wu at H Company. The Metal shaders here are a separate implementation that follows the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels/tree/bdd235fe855f76464b278e2d088443b2b6249648) layers used by Sentence Transformers on CUDA. This package uses the Apache 2.0 license, as do LIK and Sentence Transformers.
+The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK) v0.4.5](https://github.com/hcompai/late-interaction-kernels/tree/b3b8fff7c143c1f90368bb9ae14c9b7820d157e3) by Aurélien Lac and Tony Wu at H Company. The Metal shaders here are a separate implementation that follows the [late-interaction-kernels](https://huggingface.co/kernels/sentence-transformers/late-interaction-kernels/tree/bdd235fe855f76464b278e2d088443b2b6249648) layers used by Sentence Transformers on CUDA. This package uses the Apache 2.0 license, as do LIK and Sentence Transformers.
 
 ## What does it compute?
 
