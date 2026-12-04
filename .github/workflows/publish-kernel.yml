@@ -1,0 +1,39 @@
+name: Publish kernel
+
+on:
+  push:
+    tags:
+      - v1
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: macos-26
+    environment: hub-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25
+
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Verify release pin
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          config = tomllib.loads(Path("build.toml").read_text())
+          assert config["general"]["version"] == 1
+          assert config["general"]["hub"]["repo-id"] == "m4zar/maxsim-metal"
+          PY
+
+      - name: Build and upload version one to the Hub
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- \
+            build-and-upload --repo-id m4zar/maxsim-metal
