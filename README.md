@@ -1,16 +1,18 @@
 # MaxSim Metal
 
-Fused MaxSim scoring for Apple GPUs, distributed as a [Hugging Face kernel](https://huggingface.co/kernels/m4zar/maxsim-metal). The implementation provides inference and training layers for late-interaction models such as ColBERT. The algorithm follows [Late Interaction Kernels](https://github.com/hcompai/late-interaction-kernels) while the shaders are a separate Metal implementation.
+Fused MaxSim scoring for Apple GPUs, distributed as a [Hugging Face kernel](https://huggingface.co/kernels/m4zar/maxsim-metal). It provides inference and training layers for late-interaction models such as ColBERT. The algorithm follows [Late Interaction Kernels](https://github.com/hcompai/late-interaction-kernels), with a separate Metal shader implementation.
 
-## Use with Sentence Transformers
+The Sentence Transformers integration and optimization work are tracked in [pull request 4432](https://github.com/huggingface/sentence-transformers/pull/4432) and [pull request 4523](https://github.com/huggingface/sentence-transformers/pull/4523). The examples here keep using the existing Hub release at version `0`.
 
-Install the kernel integration:
+## Sentence Transformers
+
+Install Sentence Transformers with kernel support:
 
 ```bash
 pip install "sentence-transformers[kernels]>=6.3.0"
 ```
 
-Configure the MPS MaxSim layers explicitly:
+Select the MPS layers explicitly:
 
 ```python
 from sentence_transformers import MultiVectorEncoder
@@ -21,8 +23,12 @@ model = MultiVectorEncoder(
     device="mps",
     kernel_config=KernelConfig(
         {
-            "STMaxSim": {"mps": ("m4zar/maxsim-metal:MaxSim", {"version": 0, "trust_remote_code": True})},
-            "STMaxSimPairwise": {"mps": ("m4zar/maxsim-metal:MaxSimPairwise", {"version": 0, "trust_remote_code": True})},
+            "STMaxSim": {
+                "mps": ("m4zar/maxsim-metal:MaxSim", {"version": 0, "trust_remote_code": True})
+            },
+            "STMaxSimPairwise": {
+                "mps": ("m4zar/maxsim-metal:MaxSimPairwise", {"version": 0, "trust_remote_code": True})
+            },
         },
     ),
 )
@@ -31,7 +37,7 @@ documents = model.encode_document(["Paris is the capital of France.", "Berlin is
 scores = model.similarity(queries, documents)
 ```
 
-The `version: 0` pin preserves the existing Hub release used by Sentence Transformers integrations. `trust_remote_code=True` is required because the publisher is not trusted by default. This MPS-specific mapping should not be used on CUDA.
+Use this mapping on MPS only. `trust_remote_code=True` is required because the publisher is not trusted by default.
 
 ## Direct kernel use
 
@@ -50,19 +56,16 @@ document_mask[:, 150:] = False
 
 scores = kernel.layers.MaxSim()(queries, documents, query_mask, document_mask)
 paired_scores = kernel.layers.MaxSimPairwise()(queries, documents[:2], query_mask, document_mask[:2])
-
-print(scores.shape)
-print(paired_scores.shape)
 scores.sum().backward()
 ```
 
 ## Benchmarks
 
-These measurements are from separate local reports. They use different protocols and should not be compared across tables.
+The following results were measured on an Apple M5 Max with MPS. Each table uses its report's protocol and should only be compared within that table.
 
-### Sentence Transformers example
+### Documented usage example
 
-Method: one documented example call, with the first Metal shader compilation included in the FP32 timing. Hardware: Apple M5 Max, MPS, PyTorch 2.15.0. Source: `PR4432-FINAL-CHECK.md`.
+Method: score the documented query and two document texts once in each dtype. The FP32 Metal timing includes first shader compilation. Source: `PR4432-FINAL-CHECK.md`, Apple M5 Max, PyTorch 2.15.0, MPS.
 
 | Dtype | PyTorch reference | Metal | Maximum score difference |
 | --- | ---: | ---: | ---: |
@@ -71,18 +74,20 @@ Method: one documented example call, with the first Metal shader compilation inc
 
 ### Training memory
 
-Method: Sentence Transformers scorer integration, padded masks, FP32 forward and backward, peak allocator memory above the live input baseline, median of three rounds. Hardware: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, MPS. Source: `PR4432-PICO-5000.md`.
+FP32 forward and backward through Sentence Transformers' `_MaxSimScorer`, using padded masks and allocator peak above live inputs. Values are medians of three rounds. Shapes use `Lq=32`, `Ld=512` or `180`, and `dim=128`. Source: `PR4432-PICO-5000.md`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0.
 
-| Shape | PyTorch main peak | PyTorch #4523 peak | Metal peak |
+| Shape | PyTorch main | PyTorch PR #4523 | Metal kernel |
 | --- | ---: | ---: | ---: |
-| 16 × 5,000 | 2,580.0 MiB | 2,580.0 MiB | 2,571.1 MiB |
-| 16 × 1,000 | 1,248.1 MiB | 629.3 MiB | 176.0 MiB |
+| 16 × 5,000 × 512 | 2,580.0 MiB | 2,580.0 MiB | 2,571.1 MiB |
+| 16 × 1,000 × 180 | 1,248.1 MiB | 629.3 MiB | 176.0 MiB |
+
+Source report: `PR4432-PICO-5000.md`. Reproduce its two shapes and three arms with `benchmarks/report_memory.py` as shown below.
 
 ### SciFact scoring and cached-contrastive training
 
-Method: SciFact scoring over the cached queries and documents, plus cached-contrastive forward and backward. Seven timed repetitions, one discarded warm-up per arm, rotating arm order, medians. Hardware: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, Sentence Transformers 6.4.0.dev0, MPS. Source: `KERNEL-VS-PRB-2026-12-04.md`.
+SciFact scoring compares 300 test queries with 5,183 abstracts. Cached-contrastive training uses `Q32 × N256 × S32 × T220 × H128`. Times are medians of seven timed repetitions after one warm-up, with rotating arm order. The PR arm is identified by commit `8870eb1c`, which is a commit identifier rather than a PR number. Source: `KERNEL-VS-PRB-2026-12-04.md`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, MPS.
 
-| Workload | Dtype | ST main | PR #8870 | Metal kernel |
+| Workload | Dtype | Sentence Transformers main | PR B (`8870eb1c`) | Metal kernel |
 | --- | --- | ---: | ---: | ---: |
 | SciFact scoring | FP32 | 1,789.775 ms | 478.434 ms | 126.368 ms |
 | SciFact scoring | FP16 | 1,908.145 ms | 315.838 ms | 149.411 ms |
@@ -90,25 +95,46 @@ Method: SciFact scoring over the cached queries and documents, plus cached-contr
 | Cached-contrastive forward and backward | FP16 | 14.837 ms | 3.889 ms | 1.551 ms |
 | Cached-contrastive forward and backward | BF16 | 58.309 ms | 12.564 ms | 5.850 ms |
 
-The Metal scores are not bit-identical to the PyTorch reference in the reported comparisons. The largest reported SciFact maximum absolute score difference is 0.034134 for BF16, with 97.13% top-ten overlap. The cached-contrastive score differences do not establish gradient equality.
+Source report: `KERNEL-VS-PRB-2026-12-04.md`. The measured scores are not bit-identical: the largest reported SciFact score difference was 0.034134, with 97.13% top-ten overlap. Training score differences do not establish gradient equality.
 
-## Reproduction
+### Reproduction commands
 
-The `benchmarks/` directory contains the runners:
+Run on an MPS Mac with AC power. The first command block checks out the Sentence Transformers source used for the comparison, installs the runtime, and reproduces the memory table. The second block fetches the PR B commit and reproduces the SciFact and cached-training tables. Results vary with hardware and runtime load.
 
-- `python benchmarks/scifact.py` compares scoring with Sentence Transformers.
-- `python benchmarks/training.py` measures forward, backward, and allocator peaks.
-- `python benchmarks/training_quality.py` compares training quality with Sentence Transformers.
-- `kernels benchmark .` runs the synthetic benchmark cases.
+```bash
+WORK=$(mktemp -d)
+git clone https://github.com/huggingface/sentence-transformers.git "$WORK/st"
+git -C "$WORK/st" checkout 0ca75d3020649caa9ac4d46490141f2d74a8d33d
+git -C "$WORK/st" worktree add "$WORK/st-pr4523" b787b402f2883bad52e99573b82e757c3887492c
+python3 -m venv "$WORK/py"
+"$WORK/py/bin/python" -m pip install \
+  "torch==2.15.0" "kernels==0.17.3" "transformers==5.22.2" \
+  "sentence-transformers @ git+https://github.com/huggingface/sentence-transformers.git@0ca75d3020649caa9ac4d46490141f2d74a8d33d" \
+  safetensors
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py \
+  --arm main --st-source "$WORK/st" --out "$WORK/memory-main.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py \
+  --arm pr4523 --st-source "$WORK/st-pr4523" --out "$WORK/memory-pr4523.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py \
+  --arm kernel --out "$WORK/memory-kernel.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/example_comparison.py
+```
 
-Run from a checkout with the kernel build available. The reports above record the measured setup and methodology.
+```bash
+git -C "$WORK/st" fetch origin 8870eb1c
+git -C "$WORK/st" worktree add "$WORK/st-prb" FETCH_HEAD
+MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" \
+  HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/reproduce_report.py
+```
+
+The SciFact runner saves embeddings and results under the ignored `benchmarks/results/` directory. It uses the recorded seven repetitions and three peak rounds. The synthetic scripts in `benchmarks/benchmark.py`, `benchmarks/scifact.py`, and `benchmarks/training.py` remain separate workloads.
 
 ## Limitations
 
-- Metal and MPS only. Tested on macOS 26 or newer with PyTorch 2.11 or newer.
-- Tested only on an Apple M5 Max. Other Apple GPUs and runtime combinations are not verified.
-- FP16, BF16, and FP32 inputs are supported. The accelerated path uses half precision with FP32 accumulation, so scores and gradients can differ slightly from full-precision PyTorch. Near-tied document tokens can change the selected gradient path.
-- The Metal-only build is not a CPU kernel. The CPU loader rejects it. Sentence Transformers falls back to its own PyTorch scorer on CPU.
+- Metal and MPS only. Requires macOS 26 or newer and PyTorch 2.11 or newer.
+- Tested on an Apple M5 Max. Other Apple GPUs and runtime combinations have not been verified.
+- FP16, BF16, and FP32 inputs are supported. The accelerated path uses half precision with FP32 accumulation, so scores and gradients can differ from full-precision PyTorch. Near-tied document tokens can change the selected gradient path.
+- The Metal-only build is not a CPU kernel. The CPU loader rejects it. Sentence Transformers falls back to its PyTorch scorer on CPU.
 - Double backward is not supported.
 
 ## License

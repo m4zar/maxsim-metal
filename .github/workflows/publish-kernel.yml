@@ -1,26 +1,28 @@
-name: Publish kernel
+name: Validate and sync kernel
 
 on:
   push:
     tags:
       - v1
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: maxsim-metal-hub-release
+  cancel-in-progress: false
+
 jobs:
-  build-and-publish:
-    runs-on: macos-26
-    environment: hub-release
+  validate:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/tags/v1'
+    runs-on: [self-hosted, macos, arm64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
-      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25
-
-      - name: Install Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain
-
-      - name: Verify release pin
+      - name: Check the release source
         run: |
           python3 - <<'PY'
           import tomllib
@@ -29,11 +31,127 @@ jobs:
           config = tomllib.loads(Path("build.toml").read_text())
           assert config["general"]["version"] == 1
           assert config["general"]["hub"]["repo-id"] == "m4zar/maxsim-metal"
+          assert Path("CARD.md").is_file()
           PY
 
-      - name: Build and upload version one to the Hub
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build the candidate
+        run: |
+          nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- check-config .
+          nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- build .
+          cp CARD.md build/CARD.md
+          cmp CARD.md build/CARD.md
+
+      - name: Save the tested candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: maxsim-metal-v1-candidate
+          path: build/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Test in clean environments with released kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          for kernels_version in 0.18.3 0.19.1; do
+            venv="$RUNNER_TEMP/maxsim-${kernels_version}"
+            cache="$RUNNER_TEMP/hf-home-${kernels_version}"
+            python3 -m venv "$venv"
+            "$venv/bin/python" -m pip install \
+              "torch==2.15.0" \
+              "kernels==${kernels_version}" \
+              "transformers==5.22.2" \
+              "sentence-transformers @ git+https://github.com/huggingface/sentence-transformers.git@0ca75d3020649caa9ac4d46490141f2d74a8d33d" \
+              pytest
+            mkdir -p "$cache"
+            HF_HOME="$cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$venv/bin/python" - <<'PY'
+          import torch
+          from importlib.metadata import version
+
+          assert torch.backends.mps.is_available(), "MPS is required for this Metal release"
+          print(f"MPS device: {torch.backends.mps.get_name()}")
+          print(f"kernels: {version('kernels')}")
+          PY
+            HF_HOME="$cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 \
+              "$venv/bin/pytest" tests/ -q --junitxml="$RUNNER_TEMP/tests-${kernels_version}.xml"
+            "$venv/bin/python" - "$RUNNER_TEMP/tests-${kernels_version}.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse(sys.argv[1]).getroot()
+          suites = [suite] if suite.tag == "testsuite" else list(suite.iter("testsuite"))
+          counts = {name: sum(int(item.get(name, 0)) for item in suites) for name in ("tests", "failures", "errors", "skipped")}
+          assert counts == {"tests": 119, "failures": 0, "errors": 0, "skipped": 0}, counts
+          print(counts)
+          PY
+          done
+
+  publish:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v1' && vars.HUB_SYNC_ENABLED == 'true'
+    runs-on: [self-hosted, macos, arm64]
+    environment: hub-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Restore the tested candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: maxsim-metal-v1-candidate
+          path: build/
+
+      - name: Confirm the candidate card matches the release source
+        run: cmp CARD.md build/CARD.md
+
+      - name: Confirm Hub release target is unused
+        env:
+          RELEASE_STATE: ${{ runner.temp }}/maxsim-v0-before
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          url = "https://huggingface.co/api/kernels/m4zar/maxsim-metal/refs"
+          with urllib.request.urlopen(url) as response:
+              refs = json.load(response)["refs"]
+          names = {ref["name"] for ref in refs}
+          assert "v0" in names, "The existing Hub v0 ref is required"
+          assert "v1" not in names, "Refusing to overwrite an existing Hub v1 release"
+          v0 = next(ref["targetCommit"] for ref in refs if ref["name"] == "v0")
+          with open(os.environ["RELEASE_STATE"], "w") as output:
+              output.write(v0)
+          print(f"Hub v0 before release: {v0}")
+          PY
+
+      - name: Upload the tested candidate to Hub v1
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- \
-            build-and-upload --repo-id m4zar/maxsim-metal
+            upload . --repo-id m4zar/maxsim-metal --branch v1
+
+      - name: Verify the existing Hub v0 ref was preserved
+        env:
+          RELEASE_STATE: ${{ runner.temp }}/maxsim-v0-before
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          url = "https://huggingface.co/api/kernels/m4zar/maxsim-metal/refs"
+          with urllib.request.urlopen(url) as response:
+              refs = json.load(response)["refs"]
+          v0 = next(ref["targetCommit"] for ref in refs if ref["name"] == "v0")
+          v1 = next(ref["targetCommit"] for ref in refs if ref["name"] == "v1")
+          with open(os.environ["RELEASE_STATE"]) as source:
+              before = source.read()
+          assert v0 == before, f"Hub v0 changed: {before} -> {v0}"
+          print(f"Hub v0 preserved at {v0}; Hub v1 now points to {v1}")
+          PY
