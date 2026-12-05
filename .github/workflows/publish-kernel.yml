@@ -17,6 +17,8 @@ jobs:
   validate:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/tags/v1'
     runs-on: [self-hosted, macos, arm64]
+    outputs:
+      candidate_sha256: ${{ steps.candidate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -44,6 +46,29 @@ jobs:
           cp CARD.md build/CARD.md
           cmp CARD.md build/CARD.md
 
+      - name: Hash the release candidate
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          bundle = Path("build")
+          digest = hashlib.sha256()
+          for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
+              with path.open("rb") as source:
+                  file_digest = hashlib.file_digest(source, "sha256").digest()
+              relative = path.relative_to(bundle).as_posix().encode()
+              digest.update(len(relative).to_bytes(8, "big"))
+              digest.update(relative)
+              digest.update(file_digest)
+          print(digest.hexdigest())
+          PY
+          )"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Save the tested candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -56,27 +81,99 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
           for kernels_version in 0.18.3 0.19.1; do
             venv="$RUNNER_TEMP/maxsim-${kernels_version}"
             cache="$RUNNER_TEMP/hf-home-${kernels_version}"
+            case "$kernels_version" in
+              0.18.3)
+                transformers_requirement="transformers @ https://github.com/huggingface/transformers/archive/6280bfe74f4809302af80c39a435a07e9204f344.zip"
+                ;;
+              0.19.1)
+                transformers_requirement="transformers @ https://github.com/huggingface/transformers/archive/d4b94d3f58c736a673ece14a6b2df8d8f93f136d.zip"
+                ;;
+            esac
             python3 -m venv "$venv"
             "$venv/bin/python" -m pip install \
               "torch==2.15.0" \
               "kernels==${kernels_version}" \
-              "transformers==5.22.2" \
+              "$transformers_requirement" \
               "sentence-transformers @ git+https://github.com/huggingface/sentence-transformers.git@0ca75d3020649caa9ac4d46490141f2d74a8d33d" \
               pytest
             mkdir -p "$cache"
+            suite_root="$RUNNER_TEMP/maxsim-suite-${kernels_version}"
+            mkdir -p "$suite_root"
+            git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$suite_root"
+            mkdir -p "$suite_root/build"
+            cp -R build/. "$suite_root/build/"
             HF_HOME="$cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$venv/bin/python" - <<'PY'
           import torch
           from importlib.metadata import version
+          from transformers.utils import is_kernels_available
 
           assert torch.backends.mps.is_available(), "MPS is required for this Metal release"
+          assert is_kernels_available(), "The pinned Transformers build does not support this kernels release"
           print(f"MPS device: {torch.backends.mps.get_name()}")
           print(f"kernels: {version('kernels')}")
           PY
+            RELEASE_SUITE_ROOT="$suite_root" \
+              CANDIDATE_SHA256="${{ steps.candidate.outputs.sha256 }}" \
+              CANDIDATE_HASH_FILE="$RUNNER_TEMP/candidate-${kernels_version}.sha256" \
+              "$venv/bin/python" - <<'PY'
+          import hashlib
+          import inspect
+          import json
+          import os
+          from pathlib import Path
+
+          from kernels import get_local_kernel
+
+          root = Path(os.environ["RELEASE_SUITE_ROOT"]).resolve()
+          bundle = (root / "build").resolve()
+          metadata = json.loads((bundle / "torch-metal" / "metadata.json").read_text())
+          kernel = get_local_kernel(root)
+          module_path = Path(inspect.getfile(kernel.layers.MaxSim)).resolve()
+          assert module_path.is_relative_to(bundle), f"Loaded outside candidate bundle: {module_path}"
+
+          digest = hashlib.sha256()
+          for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
+              with path.open("rb") as source:
+                  file_digest = hashlib.file_digest(source, "sha256").digest()
+              relative = path.relative_to(bundle).as_posix().encode()
+              digest.update(len(relative).to_bytes(8, "big"))
+              digest.update(relative)
+              digest.update(file_digest)
+          assert digest.hexdigest() == os.environ["CANDIDATE_SHA256"], "Suite copy differs from the release candidate"
+          Path(os.environ["CANDIDATE_HASH_FILE"]).write_text(digest.hexdigest())
+          print(f"Candidate source: {module_path}")
+          print(f"Candidate metadata: {metadata}")
+          print(f"Candidate SHA-256: {digest.hexdigest()}")
+          PY
             HF_HOME="$cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 \
-              "$venv/bin/pytest" tests/ -q --junitxml="$RUNNER_TEMP/tests-${kernels_version}.xml"
+              RELEASE_SUITE_ROOT="$suite_root" \
+              CANDIDATE_HASH_FILE="$RUNNER_TEMP/candidate-${kernels_version}.sha256" \
+              "$venv/bin/pytest" "$suite_root/tests/" -q --junitxml="$RUNNER_TEMP/tests-${kernels_version}.xml"
+            RELEASE_SUITE_ROOT="$suite_root" \
+              EXPECTED_BUNDLE_SHA256="$(cat "$RUNNER_TEMP/candidate-${kernels_version}.sha256")" \
+              "$venv/bin/python" - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RELEASE_SUITE_ROOT"]).resolve()
+          bundle = root / "build"
+          digest = hashlib.sha256()
+          for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
+              with path.open("rb") as source:
+                  file_digest = hashlib.file_digest(source, "sha256").digest()
+              relative = path.relative_to(bundle).as_posix().encode()
+              digest.update(len(relative).to_bytes(8, "big"))
+              digest.update(relative)
+              digest.update(file_digest)
+          expected = os.environ["EXPECTED_BUNDLE_SHA256"]
+          assert digest.hexdigest() == expected, "Candidate bundle changed while tests ran"
+          print(f"Candidate SHA-256 unchanged after pytest: {digest.hexdigest()}")
+          PY
             "$venv/bin/python" - "$RUNNER_TEMP/tests-${kernels_version}.xml" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
@@ -107,6 +204,29 @@ jobs:
 
       - name: Confirm the candidate card matches the release source
         run: cmp CARD.md build/CARD.md
+
+      - name: Verify the restored candidate matches the tested bundle
+        env:
+          EXPECTED_CANDIDATE_SHA256: ${{ needs.validate.outputs.candidate_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          bundle = Path("build")
+          digest = hashlib.sha256()
+          for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
+              with path.open("rb") as source:
+                  file_digest = hashlib.file_digest(source, "sha256").digest()
+              relative = path.relative_to(bundle).as_posix().encode()
+              digest.update(len(relative).to_bytes(8, "big"))
+              digest.update(relative)
+              digest.update(file_digest)
+          expected = os.environ["EXPECTED_CANDIDATE_SHA256"]
+          assert digest.hexdigest() == expected, "Restored artifact differs from the tested release candidate"
+          print(f"Restored release candidate SHA-256 verified: {digest.hexdigest()}")
+          PY
 
       - name: Confirm Hub release target is unused
         env:
