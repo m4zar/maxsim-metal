@@ -113,7 +113,7 @@ Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boo
 
 ## Performance
 
-The table measures scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, on an M5 Max with macOS 27.2.1 and PyTorch 2.15. Times are medians of 31 interleaved runs in High Power mode, and peaks are memory above the inputs. The PyTorch column uses Sentence Transformers' own scoring on main, without the pending MaxSim `bmm` change.
+The table measures scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, on an M5 Max with macOS 27.2.1 and PyTorch 2.15. Times are medians of 31 interleaved runs in High Power mode, and peaks are memory above the inputs. The PyTorch column uses Sentence Transformers' own scoring on main, without the pending MaxSim `bmm` change. Results: `benchmarks/results/card_performance.json`.
 
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ The forward keeps the algorithm of the previously published kernel. SciFact scor
 
 ### Training
 
-Forward and backward on the Sentence Transformers contrastive shapes, with dimension 128 and `float32` inputs. The reference is `layers._reference`, and peak memory is measured above the inputs.
+Forward and backward on the Sentence Transformers contrastive shapes, with dimension 128 and `float32` inputs. The reference is `layers._reference`, and peak memory is measured above the inputs. Results: `benchmarks/results/card_training.json`.
 
 | Queries x documents | PyTorch reference | Metal | Peak, PyTorch | Peak, Metal |
 | --- | --- | --- | --- | --- |
@@ -149,7 +149,7 @@ Both models are evaluated using Sentence Transformers' own scoring on the 300 te
 
 Differences are Metal minus PyTorch. In all three runs, the differences between implementations are smaller than the variation between seeds.
 
-Training on `mps` is not deterministic. Run `python benchmarks/training_quality.py` to reproduce the comparison.
+Training on `mps` is not deterministic. Run `python benchmarks/training_quality.py` to reproduce the comparison. Results: `benchmarks/results/card_training_quality.json`.
 
 ## Support and contributions
 
