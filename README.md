@@ -71,15 +71,15 @@ The following results were measured on an Apple M5 Max with MPS. Each table uses
 
 ### Documented usage example
 
-Method: score the documented query and two document texts, warming up with 3 calls then timing medians of 31 calls per dtype. The example is launch-bound, so steady-state times are sub-millisecond for both scorers. The first Metal call compiles the shader and runs the layout probe, and is reported separately rather than included in the table. Source: `benchmarks/example_comparison.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, MPS.
+Method: score the documented query and two document texts, warming up with 3 calls then timing medians of 31 calls per dtype. The example is launch-bound, so steady-state times are sub-millisecond for both scorers. The first Metal call compiles the shader and runs the layout probe, and is reported separately rather than included in the table. Source: `benchmarks/example_comparison.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, MPS, AC power. Results: `benchmarks/results/example_comparison.json`.
 
 | Dtype | PyTorch reference | Metal | Maximum score difference |
 | --- | ---: | ---: | ---: |
-| FP32 | 0.33 ms | 0.32 ms | 0.000208 |
-| FP16 | 0.29 ms | 0.29 ms | 0.000654 |
-| BF16 | 0.29 ms | 0.28 ms | 0.00614 |
+| FP32 | 0.52 ms | 0.48 ms | 0.000208 |
+| FP16 | 0.53 ms | 0.46 ms | 0.000654 |
+| BF16 | 0.37 ms | 0.31 ms | 0.00614 |
 
-First-call shader compile (cold): ~0.4 s, measured separately and not included above.
+First-call shader compile (cold): ~0.5 s, measured separately and not included above.
 
 ### Training memory
 
@@ -126,6 +126,8 @@ HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.p
   --arm pr4523 --st-source "$WORK/st-pr4523" --out "$WORK/memory-pr4523.json"
 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py \
   --arm kernel --out "$WORK/memory-kernel.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py \
+  --consolidate --in-dir "$WORK" --out benchmarks/results/memory.json
 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/example_comparison.py
 ```
 
@@ -136,7 +138,7 @@ MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" \
   HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/reproduce_report.py
 ```
 
-The SciFact runner saves embeddings and results under the ignored `benchmarks/results/` directory. It uses the recorded seven repetitions and three peak rounds. The synthetic scripts in `benchmarks/benchmark.py`, `benchmarks/scifact.py`, and `benchmarks/training.py` remain separate workloads.
+The SciFact runner writes `benchmarks/results/scifact_scoring.json` and `benchmarks/results/cached_training.json` directly, resume-safe: it skips dtypes already recorded, so remove those two files to re-measure from scratch. The embeddings, per-dtype score tensors and machine snapshots it writes alongside them stay git-ignored. The synthetic scripts in `benchmarks/benchmark.py`, `benchmarks/scifact.py`, and `benchmarks/training.py` remain separate workloads.
 
 ## Limitations
 

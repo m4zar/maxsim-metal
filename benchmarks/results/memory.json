@@ -10,7 +10,7 @@
   "power": "AC, powermode 2 (High Power)"
  },
  "method": "FP32 forward and backward through Sentence Transformers' _MaxSimScorer, padded masks, allocator peak above live inputs (op_mib). Medians of 3 rounds. Lq=32, dim=128.",
- "command": "python benchmarks/report_memory.py --arm main --st-source <st-main-checkout> --out memory-main.json; python benchmarks/report_memory.py --arm pr4523 --st-source <st-pr4523-checkout> --out memory-pr4523.json; python benchmarks/report_memory.py --arm kernel --out memory-kernel.json",
+ "command": "python benchmarks/report_memory.py --arm main --st-source <st-main-checkout> --out memory-main.json; python benchmarks/report_memory.py --arm pr4523 --st-source <st-pr4523-checkout> --out memory-pr4523.json; python benchmarks/report_memory.py --arm kernel --out memory-kernel.json; python benchmarks/report_memory.py --consolidate --in-dir . --out benchmarks/results/memory.json",
  "main_commit": "0ca75d3020649caa9ac4d46490141f2d74a8d33d",
  "pr4523_commit": "b787b402f2883bad52e99573b82e757c3887492c",
  "kernel_arm": "m4zar/maxsim-metal version=0",
