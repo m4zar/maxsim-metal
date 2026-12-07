@@ -169,6 +169,39 @@ The SciFact runner writes `benchmarks/results/scifact_scoring.json` and `benchma
 - The Metal-only build is not a CPU kernel. The CPU loader rejects it. Sentence Transformers falls back to its PyTorch scorer on CPU.
 - Double backward is not supported.
 
+## Development
+
+Build the kernel with the pinned kernel-builder (Nix with flakes and the Metal toolchain, `xcodebuild -downloadComponent MetalToolchain`). The bundle is written to `build/`, which is git-ignored:
+
+```bash
+nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- check-config .
+nix run -L github:huggingface/kernels/32b3dc8cea813b011885fa656121fe8d9c8415ea#kernel-builder -- build .
+```
+
+Run the test suite on an MPS Mac. The tests load the local `build/` with `kernels.get_local_kernel`:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install "torch==2.15.0" "kernels==0.17.3" "transformers==5.22.2" \
+  "sentence-transformers @ git+https://github.com/huggingface/sentence-transformers.git@0ca75d3020649caa9ac4d46490141f2d74a8d33d" \
+  pytest
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 .venv/bin/python -m pytest tests -q
+```
+
+On the Apple M5 Max above this gives 119 passed. Benchmark runners write their results to `benchmarks/results/` (see [its index](benchmarks/results/README.md)); releases follow [RELEASING.md](RELEASING.md).
+
+## Citation
+
+```bibtex
+@software{bona2026maxsimmetal,
+  author  = {Bona, Lorenzo},
+  title   = {{MaxSim Metal}: a MaxSim late-interaction scoring kernel for Apple silicon},
+  year    = {2026},
+  version = {0},
+  url     = {https://github.com/m4zar/maxsim-metal}
+}
+```
+
 ## Reporting problems
 
 Open an issue in this repository and include your Apple chip, macOS and PyTorch versions, the input shapes and dtypes, and a minimal reproducer.
