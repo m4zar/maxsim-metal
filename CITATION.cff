@@ -1,7 +1,8 @@
 cff-version: 1.2.0
-message: "If you use this kernel, please cite it as below."
-title: "MaxSim Metal: a MaxSim late-interaction scoring kernel for Apple silicon"
+message: "Please cite the original Late Interaction Kernels authors (preferred citation). This repository is a Metal port of their fused MaxSim algorithm."
+title: "MaxSim Metal: a Metal port of the Late Interaction Kernels MaxSim for Apple silicon"
 type: software
+abstract: "Metal implementation for Apple GPUs of the fused MaxSim algorithm from Late Interaction Kernels (LIK) v0.4.5, packaged as a Hugging Face kernel."
 authors:
   - family-names: Bona
     given-names: Lorenzo
@@ -18,3 +19,24 @@ keywords:
   - late-interaction
   - colbert
   - maxsim
+preferred-citation:
+  type: software
+  title: "late-interaction-kernels: Fused Triton kernels for late-interaction scoring"
+  authors:
+    - family-names: Lac
+      given-names: Aurélien
+    - family-names: Wu
+      given-names: Tony
+  year: 2026
+  url: "https://github.com/hcompai/late-interaction-kernels"
+references:
+  - type: software
+    title: "late-interaction-kernels"
+    version: "0.4.5"
+    authors:
+      - family-names: Lac
+        given-names: Aurélien
+      - family-names: Wu
+        given-names: Tony
+    repository-code: "https://github.com/hcompai/late-interaction-kernels/tree/b3b8fff7c143c1f90368bb9ae14c9b7820d157e3"
+    license: Apache-2.0

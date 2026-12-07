@@ -1,6 +1,6 @@
 # MaxSim Metal
 
-Fused MaxSim scoring for Apple GPUs, distributed as a [Hugging Face kernel](https://huggingface.co/kernels/m4zar/maxsim-metal). It provides inference and training layers for late-interaction models such as ColBERT. The algorithm follows [Late Interaction Kernels](https://github.com/hcompai/late-interaction-kernels), with a separate Metal shader implementation.
+Fused MaxSim scoring for Apple GPUs, distributed as a [Hugging Face kernel](https://huggingface.co/kernels/m4zar/maxsim-metal). It provides inference and training layers for late-interaction models such as ColBERT. The fused MaxSim algorithm comes from [Late Interaction Kernels (LIK) v0.4.5](https://github.com/hcompai/late-interaction-kernels/tree/b3b8fff7c143c1f90368bb9ae14c9b7820d157e3) by Aurélien Lac and Tony Wu at H Company. The Metal shaders here are a separate implementation of that algorithm.
 
 The Sentence Transformers integration and optimization work are tracked in [pull request 4432](https://github.com/huggingface/sentence-transformers/pull/4432) and [pull request 4523](https://github.com/huggingface/sentence-transformers/pull/4523). The examples here keep using the existing Hub release at version `0`. The packaged integration is for Sentence Transformers; PyLate and other frameworks score token tensors through the direct interface below.
 
@@ -192,10 +192,23 @@ On the Apple M5 Max above this gives 119 passed. Benchmark runners write their r
 
 ## Citation
 
+Please credit the original kernel authors using the [upstream citation](https://github.com/hcompai/late-interaction-kernels#citation):
+
+```bibtex
+@software{late_interaction_kernels_2026,
+  author  = {Lac, Aurélien and Wu, Tony},
+  title   = {{late-interaction-kernels}: Fused Triton kernels for late-interaction scoring},
+  year    = {2026},
+  url     = {https://github.com/hcompai/late-interaction-kernels},
+}
+```
+
+To refer to this Metal port specifically:
+
 ```bibtex
 @software{bona2026maxsimmetal,
   author  = {Bona, Lorenzo},
-  title   = {{MaxSim Metal}: a MaxSim late-interaction scoring kernel for Apple silicon},
+  title   = {{MaxSim Metal}: a Metal port of the Late Interaction Kernels MaxSim for Apple silicon},
   year    = {2026},
   version = {0},
   url     = {https://github.com/m4zar/maxsim-metal}
@@ -208,4 +221,4 @@ Open an issue in this repository and include your Apple chip, macOS and PyTorch 
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). LIK and Sentence Transformers use the same license.
