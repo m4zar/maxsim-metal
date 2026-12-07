@@ -23,8 +23,8 @@ from report_scifact import load_embeddings, score_all
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE / "results"
 EMBEDDINGS = RESULTS / "scifact_embeddings.safetensors"
-SCIFACT = RESULTS / "prb_m4_scifact.json"
-TRAINING = RESULTS / "prb_m4_cached_training.json"
+SCIFACT = RESULTS / "scifact_scoring.json"
+TRAINING = RESULTS / "cached_training.json"
 LOG = RESULTS / "machine.log"
 
 

@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import platform
 import statistics
+import subprocess
 import sys
 import threading
+from importlib.metadata import version
 from pathlib import Path
 
 import torch
@@ -16,6 +19,42 @@ from transformers import KernelConfig
 
 LQ, DIM = 32, 128
 MIB = 2**20
+
+MAIN_COMMIT = "0ca75d3020649caa9ac4d46490141f2d74a8d33d"
+PR4523_COMMIT = "b787b402f2883bad52e99573b82e757c3887492c"
+METHOD = (
+    "FP32 forward and backward through Sentence Transformers' _MaxSimScorer, padded masks, "
+    "allocator peak above live inputs (op_mib). Medians of 3 rounds. Lq=32, dim=128."
+)
+
+
+def _run(*command: str) -> str:
+    return subprocess.run(command, check=False, capture_output=True, text=True).stdout.strip()
+
+
+def environment() -> dict:
+    battery = _run("pmset", "-g", "batt")
+    power = "AC" if "AC Power" in battery else "Battery"
+    powermode = next(
+        (
+            line.split()[-1]
+            for line in _run("pmset", "-g", "custom").splitlines()
+            if line.strip().startswith("powermode")
+        ),
+        None,
+    )
+    if powermode:
+        power = f"{power}, powermode {powermode}"
+    return {
+        "chip": _run("sysctl", "-n", "machdep.cpu.brand_string"),
+        "macos": _run("sw_vers", "-productVersion"),
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "kernels": version("kernels"),
+        "sentence_transformers": version("sentence-transformers"),
+        "transformers": version("transformers"),
+        "power": power,
+    }
 
 
 class OpPeak(TorchDispatchMode):
@@ -104,13 +143,58 @@ def scorer(arm, source):
     return _MaxSimScorer(None)
 
 
+def consolidate(in_dir: Path, out: Path) -> None:
+    """Merge the three per-arm outputs into the single ``memory.json`` result file."""
+    arms = {}
+    for name in ("main", "pr4523", "kernel"):
+        path = in_dir / f"memory-{name}.json"
+        data = json.loads(path.read_text())
+        if data.get("arm") != name:
+            raise SystemExit(f"{path} is not the {name} arm (arm={data.get('arm')!r})")
+        arms[name] = data["rows"]
+    result = {
+        "env": environment(),
+        "method": METHOD,
+        "command": (
+            "python benchmarks/report_memory.py --arm main --st-source <st-main-checkout> "
+            "--out memory-main.json; python benchmarks/report_memory.py --arm pr4523 "
+            "--st-source <st-pr4523-checkout> --out memory-pr4523.json; "
+            "python benchmarks/report_memory.py --arm kernel --out memory-kernel.json; "
+            "python benchmarks/report_memory.py --consolidate --in-dir . "
+            "--out benchmarks/results/memory.json"
+        ),
+        "main_commit": MAIN_COMMIT,
+        "pr4523_commit": PR4523_COMMIT,
+        "kernel_arm": "m4zar/maxsim-metal version=0",
+        "arms": arms,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=1) + "\n")
+    print(f"Wrote consolidated memory result to {out}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arm", choices=("main", "pr4523", "kernel"), required=True)
+    parser.add_argument("--arm", choices=("main", "pr4523", "kernel"))
     parser.add_argument("--st-source", help="Sentence Transformers checkout for the selected PyTorch arm")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, help="per-arm output, or the consolidated output with --consolidate")
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument(
+        "--consolidate",
+        action="store_true",
+        help="merge memory-main.json, memory-pr4523.json and memory-kernel.json from --in-dir into --out",
+    )
+    parser.add_argument("--in-dir", type=Path, help="directory holding the three per-arm outputs")
     args = parser.parse_args()
+    if args.consolidate:
+        if not (args.in_dir and args.out):
+            parser.error("--consolidate requires --in-dir and --out")
+        consolidate(args.in_dir, args.out)
+        return
+    if not args.arm:
+        parser.error("--arm is required unless --consolidate is set")
+    if not args.out:
+        parser.error("--out is required unless --consolidate is set")
     if not torch.backends.mps.is_available():
         raise RuntimeError("MPS is required")
     if args.arm != "kernel" and not args.st_source:
