@@ -1,5 +1,8 @@
 build/
-benchmarks/results/
+benchmarks/results/*.safetensors
+benchmarks/results/machine.log
+benchmarks/results/scifact_embeddings.json
+benchmarks/results/prb_m4_*.json
 result
 result-*
 .venv/

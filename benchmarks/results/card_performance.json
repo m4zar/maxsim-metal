@@ -1,0 +1,35 @@
+{
+ "env": {
+  "chip": "Apple M5 Max",
+  "macos": "27.2.1",
+  "torch": "2.15.0",
+  "power": "AC, High Power (powermode 2)",
+  "kernel_build": "2997d12 (published Hub revision e9d2e9f, version=0)",
+  "model": "answerdotai/answerai-colbert-small-v1"
+ },
+ "method": "SciFact scoring: 300 test queries against all 5,183 abstracts via MultiVectorEncoder.similarity. Medians of 31 interleaved runs in High Power mode, peak memory above the live inputs. The PyTorch column is Sentence Transformers' own scoring on main, without the pending MaxSim bmm change.",
+ "command": "python benchmarks/scifact.py",
+ "rows": [
+  {
+   "dtype": "float32",
+   "scoring_pytorch_s": 2.16,
+   "scoring_kernel_s": 0.15,
+   "peak_pytorch_mib": 394,
+   "peak_kernel_mib": 21
+  },
+  {
+   "dtype": "float16",
+   "scoring_pytorch_s": 1.94,
+   "scoring_kernel_s": 0.14,
+   "peak_pytorch_mib": 202,
+   "peak_kernel_mib": 15
+  },
+  {
+   "dtype": "bfloat16",
+   "scoring_pytorch_s": 2.23,
+   "scoring_kernel_s": 0.17,
+   "peak_pytorch_mib": 202,
+   "peak_kernel_mib": 15
+  }
+ ]
+}

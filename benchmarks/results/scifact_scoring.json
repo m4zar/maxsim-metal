@@ -1,0 +1,258 @@
+{
+ "env": {
+  "chip": "Apple M5 Max",
+  "macos": "27.2.1",
+  "python": "3.12.13",
+  "torch": "2.15.0",
+  "sentence_transformers": "6.4.0.dev0",
+  "transformers": "5.22.2",
+  "kernels": "0.17.3",
+  "mps_device": "Apple M5 Max",
+  "main_commit": "0ca75d3020649caa9ac4d46490141f2d74a8d33d",
+  "b_commit": "8870eb1c",
+  "hub_revision": "version=0",
+  "kernel_source_commit": "94fcc9874148f8f656e7d96f34ed1d909c931401",
+  "main_similarity_sha256": "d1bed2e66c10b994bb736e57301ce5b8baa42b5f7787344a06a79073e052cdc9",
+  "pr_similarity_sha256": "96980124ad7a763b1ab48a89f2944814007bcea97149f36bae33618ea5da9bad",
+  "load_average_before": [
+   5.0634765625,
+   3.7939453125,
+   3.18701171875
+  ],
+  "kernel_revision_resolved": "e9d2e9fbbd39dca875b0d2146f943452f7e409cd",
+  "load_average_after": [
+   3.080078125,
+   3.47314453125,
+   3.13134765625
+  ]
+ },
+ "runs": 7,
+ "rounds": 3,
+ "scoring": [
+  {
+   "dtype": "fp32",
+   "arms": {
+    "main": {
+     "ndcg@10": 0.7455527012362625,
+     "mrr@10": 0.7185039682539682,
+     "recall@1": 0.6105,
+     "recall@10": 0.8456666666666667,
+     "recall@100": 0.956,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "b": {
+     "ndcg@10": 0.7455527012362625,
+     "mrr@10": 0.7185039682539682,
+     "recall@1": 0.6105,
+     "recall@10": 0.8456666666666667,
+     "recall@100": 0.956,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "metal": {
+     "ndcg@10": 0.7436256023941432,
+     "mrr@10": 0.7178373015873016,
+     "recall@1": 0.6105,
+     "recall@10": 0.839,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 0.9966666666666667,
+     "top10_overlap": 0.9966666666666667,
+     "top100_overlap": 0.9977333333333334,
+     "max_abs_score_diff_vs_main": 0.0043201446533203125,
+     "scores_equal_main": false
+    }
+   },
+   "times_ms": {
+    "main": {
+     "median": 1789.7747079987312,
+     "min": 1722.9408749990398,
+     "max": 2085.155250002572
+    },
+    "b": {
+     "median": 478.4344579966273,
+     "min": 468.6093339987565,
+     "max": 544.4763329942361
+    },
+    "metal": {
+     "median": 126.36791700060712,
+     "min": 121.30779099970823,
+     "max": 149.39716700610006
+    }
+   },
+   "peaks_mib": {
+    "main": {
+     "median": 393.583984375,
+     "min": 393.583984375,
+     "max": 393.583984375
+    },
+    "b": {
+     "median": 393.59375,
+     "min": 393.59375,
+     "max": 393.59375
+    },
+    "metal": {
+     "median": 20.374755859375,
+     "min": 20.374755859375,
+     "max": 20.374755859375
+    }
+   }
+  },
+  {
+   "dtype": "fp16",
+   "arms": {
+    "main": {
+     "ndcg@10": 0.7444471158502941,
+     "mrr@10": 0.7180224867724868,
+     "recall@1": 0.6105,
+     "recall@10": 0.8423333333333334,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "b": {
+     "ndcg@10": 0.7444471158502941,
+     "mrr@10": 0.7180224867724868,
+     "recall@1": 0.6105,
+     "recall@10": 0.8423333333333334,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "metal": {
+     "ndcg@10": 0.7436256023941432,
+     "mrr@10": 0.7178373015873016,
+     "recall@1": 0.6105,
+     "recall@10": 0.839,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 0.9966666666666667,
+     "top10_overlap": 0.9976666666666667,
+     "top100_overlap": 0.9963,
+     "max_abs_score_diff_vs_main": 0.004222869873046875,
+     "scores_equal_main": false
+    }
+   },
+   "times_ms": {
+    "main": {
+     "median": 1908.145459005027,
+     "min": 1852.2356660032528,
+     "max": 1945.3743330013822
+    },
+    "b": {
+     "median": 315.837707996252,
+     "min": 309.20049999986077,
+     "max": 319.6043339994503
+    },
+    "metal": {
+     "median": 149.4111249994603,
+     "min": 145.34850000200095,
+     "max": 152.53512500203215
+    }
+   },
+   "peaks_mib": {
+    "main": {
+     "median": 201.6181640625,
+     "min": 201.6181640625,
+     "max": 201.6181640625
+    },
+    "b": {
+     "median": 201.6279296875,
+     "min": 201.6279296875,
+     "max": 201.6279296875
+    },
+    "metal": {
+     "median": 14.54248046875,
+     "min": 14.54248046875,
+     "max": 14.54248046875
+    }
+   }
+  },
+  {
+   "dtype": "bf16",
+   "arms": {
+    "main": {
+     "ndcg@10": 0.7362283028672048,
+     "mrr@10": 0.7070780423280423,
+     "recall@1": 0.5905,
+     "recall@10": 0.8423333333333334,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "b": {
+     "ndcg@10": 0.7362283028672048,
+     "mrr@10": 0.7070780423280423,
+     "recall@1": 0.5905,
+     "recall@10": 0.8423333333333334,
+     "recall@100": 0.9526666666666667,
+     "top1_overlap": 1.0,
+     "top10_overlap": 1.0,
+     "top100_overlap": 1.0,
+     "max_abs_score_diff_vs_main": 0.0,
+     "scores_equal_main": true
+    },
+    "metal": {
+     "ndcg@10": 0.7406508151096717,
+     "mrr@10": 0.7129391534391535,
+     "recall@1": 0.6005,
+     "recall@10": 0.8423333333333334,
+     "recall@100": 0.956,
+     "top1_overlap": 0.9833333333333333,
+     "top10_overlap": 0.9713333333333334,
+     "top100_overlap": 0.9747,
+     "max_abs_score_diff_vs_main": 0.0341339111328125,
+     "scores_equal_main": false
+    }
+   },
+   "times_ms": {
+    "main": {
+     "median": 2267.409542000678,
+     "min": 1952.2410829958972,
+     "max": 2540.902458000346
+    },
+    "b": {
+     "median": 345.15845800342504,
+     "min": 325.88420800311724,
+     "max": 365.14795800030697
+    },
+    "metal": {
+     "median": 177.16316700534662,
+     "min": 146.06491699669277,
+     "max": 186.01900000066962
+    }
+   },
+   "peaks_mib": {
+    "main": {
+     "median": 201.6181640625,
+     "min": 201.6181640625,
+     "max": 201.6181640625
+    },
+    "b": {
+     "median": 201.6279296875,
+     "min": 201.6279296875,
+     "max": 201.6279296875
+    },
+    "metal": {
+     "median": 14.54248046875,
+     "min": 14.54248046875,
+     "max": 14.54248046875
+    }
+   }
+  }
+ ]
+}

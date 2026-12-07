@@ -1,0 +1,48 @@
+{
+ "env": {
+  "chip": "Apple M5 Max",
+  "macos": "27.2.1",
+  "torch": "2.15.0",
+  "power": "AC, High Power (powermode 2)",
+  "kernel_build": "2997d12 (published Hub revision e9d2e9f, version=0)",
+  "model": "answerdotai/answerai-colbert-small-v1"
+ },
+ "method": "Forward and backward on the Sentence Transformers contrastive shapes, dim 128, float32 inputs. Reference is layers._reference, peak memory above the inputs. Medians of 31 interleaved runs, two runs recorded.",
+ "command": "python benchmarks/training.py",
+ "runs": [
+  {
+   "label": "contrastive 32x32",
+   "queries": 32,
+   "documents": 32,
+   "query_tokens": 32,
+   "document_tokens": 190,
+   "pytorch_ms": [
+    1.573,
+    1.549
+   ],
+   "kernel_ms": [
+    0.393,
+    0.382
+   ],
+   "peak_pytorch_mib": 48.0,
+   "peak_kernel_mib": 3.6
+  },
+  {
+   "label": "cached 32x256",
+   "queries": 32,
+   "documents": 256,
+   "query_tokens": 32,
+   "document_tokens": 220,
+   "pytorch_ms": [
+    15.07,
+    15.15
+   ],
+   "kernel_ms": [
+    1.349,
+    1.356
+   ],
+   "peak_pytorch_mib": 440.1,
+   "peak_kernel_mib": 29.1
+  }
+ ]
+}

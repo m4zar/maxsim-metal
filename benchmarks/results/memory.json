@@ -1,0 +1,91 @@
+{
+ "env": {
+  "chip": "Apple M5 Max",
+  "macos": "27.2.1",
+  "python": "3.12.13",
+  "torch": "2.15.0",
+  "kernels": "0.17.3",
+  "sentence_transformers": "6.4.0.dev0",
+  "transformers": "5.22.2",
+  "power": "AC, powermode 2 (High Power)"
+ },
+ "method": "FP32 forward and backward through Sentence Transformers' _MaxSimScorer, padded masks, allocator peak above live inputs (op_mib). Medians of 3 rounds. Lq=32, dim=128.",
+ "command": "python benchmarks/report_memory.py --arm main --st-source <st-main-checkout> --out memory-main.json; python benchmarks/report_memory.py --arm pr4523 --st-source <st-pr4523-checkout> --out memory-pr4523.json; python benchmarks/report_memory.py --arm kernel --out memory-kernel.json",
+ "main_commit": "0ca75d3020649caa9ac4d46490141f2d74a8d33d",
+ "pr4523_commit": "b787b402f2883bad52e99573b82e757c3887492c",
+ "kernel_arm": "m4zar/maxsim-metal version=0",
+ "arms": {
+  "main": [
+   {
+    "q": 16,
+    "n": 5000,
+    "ld": 512,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 2580.046875,
+    "async_mib": 1376.046875
+   },
+   {
+    "q": 16,
+    "n": 1000,
+    "ld": 180,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 1248.1494140625,
+    "async_mib": 1248.1494140625
+   }
+  ],
+  "pr4523": [
+   {
+    "q": 16,
+    "n": 5000,
+    "ld": 512,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 2580.046875,
+    "async_mib": 1376.046875
+   },
+   {
+    "q": 16,
+    "n": 1000,
+    "ld": 180,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 629.3056640625,
+    "async_mib": 624.1494140625
+   }
+  ],
+  "kernel": [
+   {
+    "q": 16,
+    "n": 5000,
+    "ld": 512,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 2571.14794921875,
+    "async_mib": 1367.14794921875
+   },
+   {
+    "q": 16,
+    "n": 1000,
+    "ld": 180,
+    "lq": 32,
+    "dim": 128,
+    "dtype": "fp32",
+    "masks": "padded",
+    "op_mib": 176.00048828125,
+    "async_mib": 166.00048828125
+   }
+  ]
+ }
+}
