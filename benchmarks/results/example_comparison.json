@@ -1,0 +1,34 @@
+{
+ "env": {
+  "chip": "Apple M5 Max",
+  "macos": "27.2.1",
+  "python": "3.12.13",
+  "torch": "2.15.0",
+  "kernels": "0.17.3",
+  "sentence_transformers": "6.4.0.dev0",
+  "transformers": "5.22.2",
+  "power": "AC, powermode 2"
+ },
+ "method": "Score the documented query and two document texts through the STMaxSim scorer. 3 warm-up calls, then medians of 31 timed calls per arm and dtype. The first Metal call is cold (shader compile and layout probe) and reported separately.",
+ "command": "HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/example_comparison.py",
+ "warmup": 3,
+ "runs": 31,
+ "cold_ms": 534.8210840020329,
+ "dtypes": {
+  "fp32": {
+   "pytorch_ms": 0.5181670130696148,
+   "metal_ms": 0.48149999929592013,
+   "max_score_difference": 0.0002079010009765625
+  },
+  "fp16": {
+   "pytorch_ms": 0.5257909942883998,
+   "metal_ms": 0.4619999963324517,
+   "max_score_difference": 0.0006542205810546875
+  },
+  "bf16": {
+   "pytorch_ms": 0.36641702172346413,
+   "metal_ms": 0.31383300665766,
+   "max_score_difference": 0.0061435699462890625
+  }
+ }
+}
