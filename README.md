@@ -76,7 +76,7 @@ Method: score the documented query and two document texts, warming up with 3 cal
 Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, AC power (High Power mode). Result file: `benchmarks/results/example_comparison.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands):
 
 ```bash
-HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/example_comparison.py
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/example_comparison.py
 ```
 
 | Dtype | PyTorch reference | Metal | Maximum score difference |
@@ -94,10 +94,10 @@ FP32 forward and backward through Sentence Transformers' `_MaxSimScorer`, using 
 Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, AC power (High Power mode). Result file: `benchmarks/results/memory.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands): `$WORK/st` is Sentence Transformers at `0ca75d3`, `$WORK/st-pr4523` is PR #4523 at `b787b40`.
 
 ```bash
-HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm main --st-source "$WORK/st" --out "$WORK/memory-main.json"
-HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm pr4523 --st-source "$WORK/st-pr4523" --out "$WORK/memory-pr4523.json"
-HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm kernel --out "$WORK/memory-kernel.json"
-HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --consolidate --in-dir "$WORK" --out benchmarks/results/memory.json
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py --arm main --st-source "$WORK/st" --out "$WORK/memory-main.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py --arm pr4523 --st-source "$WORK/st-pr4523" --out "$WORK/memory-pr4523.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py --arm kernel --out "$WORK/memory-kernel.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/report_memory.py --consolidate --in-dir "$WORK" --out benchmarks/results/memory.json
 ```
 
 | Shape | PyTorch main | PyTorch PR #4523 | Metal kernel |
@@ -114,7 +114,7 @@ SciFact scoring compares 300 test queries with 5,183 abstracts. Cached-contrasti
 Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, power mode not recorded. Result file: `benchmarks/results/scifact_scoring.json`, `benchmarks/results/cached_training.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands): `$WORK/st-prb` is PR B at `8870eb1c`. These two result files do not record the command used at measurement time; the command below is the reproduction recipe.
 
 ```bash
-MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/reproduce_report.py
+MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/reproduce_report.py
 ```
 
 | Workload | Dtype | Sentence Transformers main | PR B (`8870eb1c`) | Metal kernel |

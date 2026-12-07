@@ -11,15 +11,16 @@ repository.
 
 Environment for every row: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power where the file records it
 (`scifact_scoring.json` and `cached_training.json` do not record power). The `kernels` column is the loader version
-recorded in each file. Reproduce commands run from the repository root in the environment under
-[Reproduction commands](../../README.md#reproduction-commands).
+recorded in each file. Reproduce commands run from the repository root: the `README.md` rows in the environment
+under [Reproduction commands](../../README.md#reproduction-commands), the `CARD.md` rows in the environment set up
+by the `pip install` line above each CARD table.
 
 | File | Table it backs | `kernels` | Reproduce command |
 | --- | --- | --- | --- |
-| `example_comparison.json` | `README.md` "Documented usage example" | 0.17.3 | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/example_comparison.py` |
-| `memory.json` | `README.md` "Training memory" | 0.17.3 | `python benchmarks/report_memory.py --arm main\|pr4523\|kernel ...`, then `--consolidate` (full commands in `README.md` above the table) |
-| `scifact_scoring.json` | `README.md` "SciFact scoring and cached-contrastive training" (scoring rows) | 0.17.3 | `MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/reproduce_report.py` |
-| `cached_training.json` | `README.md` cached-contrastive forward+backward rows | 0.17.3 | `MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/reproduce_report.py` |
+| `example_comparison.json` | `README.md` "Documented usage example" | 0.17.3 | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/example_comparison.py` |
+| `memory.json` | `README.md` "Training memory" | 0.17.3 | `"$WORK/py/bin/python" benchmarks/report_memory.py --arm main\|pr4523\|kernel ...`, then `--consolidate` (full commands in `README.md` above the table) |
+| `scifact_scoring.json` | `README.md` "SciFact scoring and cached-contrastive training" (scoring rows) | 0.17.3 | `MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/reproduce_report.py` |
+| `cached_training.json` | `README.md` cached-contrastive forward+backward rows | 0.17.3 | `MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$WORK/py/bin/python" benchmarks/reproduce_report.py` |
 | `card_performance.json` | `CARD.md` "Performance" table | not recorded | `python benchmarks/scifact.py` |
 | `card_training.json` | `CARD.md` "Training" table | not recorded | `python benchmarks/training.py` |
 | `card_training_quality.json` | `CARD.md` "Training quality" table | not recorded | `python benchmarks/training_quality.py` |
