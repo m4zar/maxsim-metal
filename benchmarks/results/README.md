@@ -2,11 +2,17 @@
 
 Sanitized, versioned results behind the benchmark tables in `README.md` and `CARD.md`.
 All timings and peaks were measured on an Apple M5 Max with MPS, macOS 27.2.1,
-PyTorch 2.15.0, on AC power. The `kernels` loader version is per file, in the table below. Each file records its
-own environment block, method and reproduce command; the runner logs are not committed
-(only the numeric results), and the large SciFact embeddings are kept out of the repository.
+PyTorch 2.15.0. AC power is stated only where the file records it under `env.power`; the two files that do not
+record it are marked "not recorded". The `kernels` loader version is per file, in the table below. Most files record
+their own environment block, method and reproduce command; `scifact_scoring.json` and `cached_training.json` do
+not record the command used at measurement time, so the command shown for them is the reproduction recipe. The
+runner logs are not committed (only the numeric results), and the large SciFact embeddings are kept out of the
+repository.
 
-Environment for every row: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power; the `kernels` column is the loader version recorded in each file. Reproduce commands run from the repository root in the environment under [Reproduction commands](../../README.md#reproduction-commands).
+Environment for every row: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power where the file records it
+(`scifact_scoring.json` and `cached_training.json` do not record power). The `kernels` column is the loader version
+recorded in each file. Reproduce commands run from the repository root in the environment under
+[Reproduction commands](../../README.md#reproduction-commands).
 
 | File | Table it backs | `kernels` | Reproduce command |
 | --- | --- | --- | --- |

@@ -128,8 +128,6 @@ python benchmarks/scifact.py
 | `float16` | 1.94 s | 0.14 s | 202 MiB | 15 MiB |
 | `bfloat16` | 2.23 s | 0.17 s | 202 MiB | 15 MiB |
 
-The forward keeps the algorithm of the previously published kernel. SciFact scoring times are 0.99 to 1.04x those of the previous build.
-
 ### Training
 
 Forward and backward on the Sentence Transformers contrastive shapes, with dimension 128 and `float32` inputs. The reference is `layers._reference`, and peak memory is measured above the inputs. Results: `benchmarks/results/card_training.json`.
@@ -145,8 +143,6 @@ python benchmarks/training.py
 | --- | --- | --- | --- | --- |
 | 32 x 32 | 1.56 ms | 0.39 ms | 48.0 MiB | 3.6 MiB |
 | 32 x 256 | 15.1 ms | 1.35 ms | 440.1 MiB | 29.1 MiB |
-
-I also ran the official `training_contrastive.py` script with ModernBERT-base + Dense 128, batch size 32, fp32 weights and bf16 autocast. Over 50 steps and 5 interleaved runs, the full training step showed no measurable difference from Sentence Transformers' own scoring.
 
 ### Training quality
 
