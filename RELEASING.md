@@ -39,3 +39,12 @@ Two findings are resolved during the publication window, not in this source chec
 ## Reused release evidence
 
 The release gates follow the repository dossier and PR process notes for checking real hardware and running the documented suite in a clean environment. The prior published-suite incident showed that a passing build did not guarantee loading under `kernels` 0.19.1, so both released loader versions are tested separately. The kernels-community VOUCHED precedent applies to admission into that community monorepo; it is not a condition for this standalone source repository. The measured README results come from the benchmark scripts in `benchmarks/`.
+
+## Environment check (2026-12-07)
+
+Read back with `gh api repos/m4zar/maxsim-metal/environments/hub-release` and its deployment policies:
+
+- required reviewer: m4zar
+- admin bypass: off
+- deployments allowed only from the tag `v1`
+- `HF_TOKEN` and `HUB_SYNC_ENABLED` are not set yet
