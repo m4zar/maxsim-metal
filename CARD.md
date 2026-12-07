@@ -115,6 +115,13 @@ Scoring falls back to PyTorch for other dtypes or devices, empty inputs, non-boo
 
 The table measures scoring the 300 SciFact test queries against all 5,183 abstracts with `answerdotai/answerai-colbert-small-v1` through `MultiVectorEncoder.similarity`, on an M5 Max with macOS 27.2.1 and PyTorch 2.15. Times are medians of 31 interleaved runs in High Power mode, and peaks are memory above the inputs. The PyTorch column uses Sentence Transformers' own scoring on main, without the pending MaxSim `bmm` change. Results: `benchmarks/results/card_performance.json`.
 
+Environment: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power (High Power mode), kernel build `2997d12` (published Hub revision `e9d2e9f`, `version=0`). The kernel was loaded from the Hub through Sentence Transformers' `kernel_config`. The `kernels` loader version was not recorded for this run. Result file: `benchmarks/results/card_performance.json`.
+
+```bash
+pip install torch kernels sentence-transformers
+python benchmarks/scifact.py
+```
+
 | Input dtype | Scoring, PyTorch | Scoring, this kernel | Peak, PyTorch | Peak, this kernel |
 | --- | --- | --- | --- | --- |
 | `float32` | 2.16 s | 0.15 s | 394 MiB | 21 MiB |
@@ -126,6 +133,13 @@ The forward keeps the algorithm of the previously published kernel. SciFact scor
 ### Training
 
 Forward and backward on the Sentence Transformers contrastive shapes, with dimension 128 and `float32` inputs. The reference is `layers._reference`, and peak memory is measured above the inputs. Results: `benchmarks/results/card_training.json`.
+
+Environment: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power (High Power mode), kernel build `2997d12` (published Hub revision `e9d2e9f`, `version=0`). The kernel was loaded from this checkout with `kernels.get_local_kernel`. The `kernels` loader version was not recorded for this run. Result file: `benchmarks/results/card_training.json`.
+
+```bash
+pip install torch kernels
+python benchmarks/training.py
+```
 
 | Queries x documents | PyTorch reference | Metal | Peak, PyTorch | Peak, Metal |
 | --- | --- | --- | --- | --- |
@@ -139,6 +153,13 @@ I also ran the official `training_contrastive.py` script with ModernBERT-base + 
 I compared the kernel with Sentence Transformers' own scoring on SciFact using `answerdotai/answerai-colbert-small-v1`. I ran the experiment three times, with three seeds and 290 training steps per seed.
 
 Both models are evaluated using Sentence Transformers' own scoring on the 300 test queries against 1,500 abstracts, including all relevant abstracts.
+
+Environment: Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, AC power (High Power mode), kernel build `2997d12` (published Hub revision `e9d2e9f`, `version=0`). The kernel was loaded from this checkout with `kernels.get_local_kernel`. The `kernels` loader version was not recorded for this run. Result file: `benchmarks/results/card_training_quality.json`.
+
+```bash
+pip install torch kernels sentence-transformers
+python benchmarks/training_quality.py
+```
 
 | Metric | Mean difference, run 1 | Mean difference, run 2 | Mean difference, run 3 | Variation between seeds, run 1 |
 | --- | ---: | ---: | ---: | ---: |

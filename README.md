@@ -73,6 +73,12 @@ The following results were measured on an Apple M5 Max with MPS. Each table uses
 
 Method: score the documented query and two document texts, warming up with 3 calls then timing medians of 31 calls per dtype. The example is launch-bound, so steady-state times are sub-millisecond for both scorers. The first Metal call compiles the shader and runs the layout probe, and is reported separately rather than included in the table. Source: `benchmarks/example_comparison.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, MPS, AC power. Results: `benchmarks/results/example_comparison.json`.
 
+Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, AC power (High Power mode). Result file: `benchmarks/results/example_comparison.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands):
+
+```bash
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/example_comparison.py
+```
+
 | Dtype | PyTorch reference | Metal | Maximum score difference |
 | --- | ---: | ---: | ---: |
 | FP32 | 0.52 ms | 0.48 ms | 0.000208 |
@@ -85,6 +91,15 @@ First-call shader compile (cold): ~0.5 s, measured separately and not included a
 
 FP32 forward and backward through Sentence Transformers' `_MaxSimScorer`, using padded masks and allocator peak above live inputs. Values are medians of three rounds. Shapes use `Lq=32`, `Ld=512` or `180`, and `dim=128`. Source: `benchmarks/report_memory.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3. Results: `benchmarks/results/memory.json`.
 
+Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, AC power (High Power mode). Result file: `benchmarks/results/memory.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands): `$WORK/st` is Sentence Transformers at `0ca75d3`, `$WORK/st-pr4523` is PR #4523 at `b787b40`.
+
+```bash
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm main --st-source "$WORK/st" --out "$WORK/memory-main.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm pr4523 --st-source "$WORK/st-pr4523" --out "$WORK/memory-pr4523.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --arm kernel --out "$WORK/memory-kernel.json"
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/report_memory.py --consolidate --in-dir "$WORK" --out benchmarks/results/memory.json
+```
+
 | Shape | PyTorch main | PyTorch PR #4523 | Metal kernel |
 | --- | ---: | ---: | ---: |
 | 16 × 5,000 × 512 | 2,580.0 MiB | 2,580.0 MiB | 2,571.1 MiB |
@@ -95,6 +110,12 @@ Reproduce its two shapes and three arms with `benchmarks/report_memory.py` as sh
 ### SciFact scoring and cached-contrastive training
 
 SciFact scoring compares 300 test queries with 5,183 abstracts. Cached-contrastive training uses `Q32 × N256 × S32 × T220 × H128`. Times are medians of seven timed repetitions after one warm-up, with rotating arm order. The PR arm is identified by commit `8870eb1c`, which is a commit identifier rather than a PR number. Source: `benchmarks/reproduce_report.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, MPS. Results: `benchmarks/results/scifact_scoring.json` and `benchmarks/results/cached_training.json`.
+
+Environment: Apple M5 Max, macOS 27.2.1, Python 3.12.13, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, power mode not recorded. Result file: `benchmarks/results/scifact_scoring.json`, `benchmarks/results/cached_training.json`. Run from the repository root on an MPS Mac, in the environment set up under [Reproduction commands](#reproduction-commands): `$WORK/st-prb` is PR B at `8870eb1c`.
+
+```bash
+MAXSIM_MAIN_SOURCE="$WORK/st" MAXSIM_B_SOURCE="$WORK/st-prb" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python benchmarks/reproduce_report.py
+```
 
 | Workload | Dtype | Sentence Transformers main | PR B (`8870eb1c`) | Metal kernel |
 | --- | --- | ---: | ---: | ---: |
