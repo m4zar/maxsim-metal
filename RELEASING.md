@@ -20,6 +20,22 @@ The source repository is canonical. The Hugging Face kernel repository distribut
 
 The workflow accepts only a push of the Git tag `v1` and a manual dispatch. It has no pull request, fork, or branch-push trigger. A manual dispatch performs validation only, even when `HUB_SYNC_ENABLED` is `true`.
 
+## Deferred Hub items (publication window)
+
+Two findings are resolved during the publication window, not in this source checkout.
+
+### Hub `main` must carry the built bundle
+
+- **What.** After the `v1` release is verified, replace Hub `main` with a copy of the built bundle so that `main` contains `build/`, like the published `v0` ref. The GitHub repository becomes the source home.
+- **Why.** `get_kernel("m4zar/maxsim-metal")` without a `version` resolves to Hub `main`; a `main` without `build/` cannot find the kernel. Every `kernels-community` repo keeps `build/` in `main` and in all `v<N>` refs; this one is currently the only exception.
+- **Verify.** Run `get_kernel("m4zar/maxsim-metal")` with no `version` and confirm `MaxSim` loads; or confirm the Hub tree for `main` contains `build/` and `README.md` (the card).
+
+### `hub-release` environment approval
+
+- **What.** Create the `hub-release` environment, require a reviewer, disable administrator bypass, and restrict deployments to the `v1` tag (see One-time GitHub setup, step 3). The environment reviewer approves the deploy job that writes to Hub `v1`.
+- **Why.** The approval state lives in GitHub repository settings and cannot be verified from the source checkout; it is only observable during the window.
+- **Verify.** In repository Settings > Environments, confirm `hub-release` exists, has required reviewers, no administrator bypass, and deployments restricted to the `v1` tag.
+
 ## Reused release evidence
 
-The release gates follow the repository dossier and PR process notes for checking real hardware and running the documented suite in a clean environment. The prior published-suite incident showed that a passing build did not guarantee loading under `kernels` 0.19.1, so both released loader versions are tested separately. The kernels-community VOUCHED precedent applies to admission into that community monorepo; it is not a condition for this standalone source repository. The measured README results come only from the three named reports in its benchmark tables.
+The release gates follow the repository dossier and PR process notes for checking real hardware and running the documented suite in a clean environment. The prior published-suite incident showed that a passing build did not guarantee loading under `kernels` 0.19.1, so both released loader versions are tested separately. The kernels-community VOUCHED precedent applies to admission into that community monorepo; it is not a condition for this standalone source repository. The measured README results come from the benchmark scripts in `benchmarks/`.
