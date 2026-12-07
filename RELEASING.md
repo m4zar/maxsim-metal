@@ -22,13 +22,14 @@ The workflow accepts only a push of the Git tag `v1` and a manual dispatch. It h
 
 ## Deferred Hub items (publication window)
 
-Two findings are resolved during the publication window, not in this source checkout.
+Two findings were resolved during the publication window on 2026-12-07, not in this source checkout.
 
-### Hub `main` must carry the built bundle
+### Hub `main` carries the built bundle
 
-- **What.** After the `v1` release is verified, replace Hub `main` with a copy of the built bundle so that `main` contains `build/`, like the published `v0` ref. The GitHub repository becomes the source home.
-- **Why.** `get_kernel("m4zar/maxsim-metal")` without a `version` resolves to Hub `main`; a `main` without `build/` cannot find the kernel. Every `kernels-community` repo keeps `build/` in `main` and in all `v<N>` refs; this one is currently the only exception.
-- **Verify.** Run `get_kernel("m4zar/maxsim-metal")` with no `version` and confirm `MaxSim` loads; or confirm the Hub tree for `main` contains `build/` and `README.md` (the card).
+- **Done 2026-12-07.** Hub `main` was replaced with an exact copy of the published `v0` tree (commit `bd6e1ae`), so `main` contains `build/` and the card. `v0` was left unchanged. The GitHub repository is the source home.
+- **Why.** Every `kernels-community` repo keeps `build/` in `main` and in all `v<N>` refs. The `kernels` loader needs an explicit `version` or `revision`, and `revision="main"` now resolves to a loadable bundle.
+- **Verify.** `get_kernel("m4zar/maxsim-metal", revision="main", trust_remote_code=True)` and `version=0` both load `MaxSim`; the recursive tree of `main` matches `v0` file by file.
+- **Later releases.** After a new `v<N>` is verified, copy its tree to Hub `main` the same way.
 
 ### `hub-release` environment approval
 
