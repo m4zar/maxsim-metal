@@ -71,7 +71,7 @@ The following results were measured on an Apple M5 Max with MPS. Each table uses
 
 ### Documented usage example
 
-Method: score the documented query and two document texts, warming up with 3 calls then timing medians of 31 calls per dtype. The example is launch-bound, so steady-state times are sub-millisecond for both scorers. The first Metal call compiles the shader and runs the layout probe, and is reported separately rather than included in the table. Source: `benchmarks/example_comparison.py`, Apple M5 Max, PyTorch 2.15.0, MPS.
+Method: score the documented query and two document texts, warming up with 3 calls then timing medians of 31 calls per dtype. The example is launch-bound, so steady-state times are sub-millisecond for both scorers. The first Metal call compiles the shader and runs the layout probe, and is reported separately rather than included in the table. Source: `benchmarks/example_comparison.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, MPS.
 
 | Dtype | PyTorch reference | Metal | Maximum score difference |
 | --- | ---: | ---: | ---: |
@@ -83,7 +83,7 @@ First-call shader compile (cold): ~0.4 s, measured separately and not included a
 
 ### Training memory
 
-FP32 forward and backward through Sentence Transformers' `_MaxSimScorer`, using padded masks and allocator peak above live inputs. Values are medians of three rounds. Shapes use `Lq=32`, `Ld=512` or `180`, and `dim=128`. Source: `benchmarks/report_memory.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0.
+FP32 forward and backward through Sentence Transformers' `_MaxSimScorer`, using padded masks and allocator peak above live inputs. Values are medians of three rounds. Shapes use `Lq=32`, `Ld=512` or `180`, and `dim=128`. Source: `benchmarks/report_memory.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3. Results: `benchmarks/results/memory.json`.
 
 | Shape | PyTorch main | PyTorch PR #4523 | Metal kernel |
 | --- | ---: | ---: | ---: |
@@ -94,7 +94,7 @@ Reproduce its two shapes and three arms with `benchmarks/report_memory.py` as sh
 
 ### SciFact scoring and cached-contrastive training
 
-SciFact scoring compares 300 test queries with 5,183 abstracts. Cached-contrastive training uses `Q32 × N256 × S32 × T220 × H128`. Times are medians of seven timed repetitions after one warm-up, with rotating arm order. The PR arm is identified by commit `8870eb1c`, which is a commit identifier rather than a PR number. Source: `benchmarks/reproduce_report.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, MPS.
+SciFact scoring compares 300 test queries with 5,183 abstracts. Cached-contrastive training uses `Q32 × N256 × S32 × T220 × H128`. Times are medians of seven timed repetitions after one warm-up, with rotating arm order. The PR arm is identified by commit `8870eb1c`, which is a commit identifier rather than a PR number. Source: `benchmarks/reproduce_report.py`, Apple M5 Max, macOS 27.2.1, PyTorch 2.15.0, `kernels` 0.17.3, Sentence Transformers 6.4.0.dev0, Transformers 5.22.2, MPS. Results: `benchmarks/results/scifact_scoring.json` and `benchmarks/results/cached_training.json`.
 
 | Workload | Dtype | Sentence Transformers main | PR B (`8870eb1c`) | Metal kernel |
 | --- | --- | ---: | ---: | ---: |
